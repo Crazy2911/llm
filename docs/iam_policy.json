@@ -6,9 +6,9 @@
       "Effect": "Allow",
       "Action": [
         "bedrock:InvokeModel",
-        "bedrock:Converse",
-        "bedrock:StartAsyncInvoke",
+        "bedrock:InvokeModelWithResponseStream",
         "bedrock:GetAsyncInvoke",
+        "bedrock:ListAsyncInvokes",
         "bedrock:Rerank",
         "bedrock:ApplyGuardrail",
         "bedrock-websearch:ExternalWebAccess"
