@@ -1,0 +1,10 @@
+[project]
+name = "kutumbos-backend"
+version = "1.0.0"
+description = "KutumbOS Privacy-First Multi-Agent AI Family Operating System Backend"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+testpaths = ["tests"]

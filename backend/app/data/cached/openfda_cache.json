@@ -1,0 +1,58 @@
+{
+  "furosemide": {
+    "generic_name": "FUROSEMIDE",
+    "brand_names": ["LASIX", "FRUSENEX"],
+    "pharmacologic_class": "Loop Diuretic",
+    "boxed_warning": "Furosemide is a potent diuretic which, if given in excessive amounts, can lead to a profound diuresis with water and electrolyte depletion.",
+    "warnings": "Excessive diuresis may cause dehydration and blood volume reduction with circulatory collapse, particularly in elderly patients. Avoid duplicate therapy.",
+    "drug_interactions": "May increase the hypotensive effects of antihypertensives (ARBs/ACE inhibitors). NSAIDs can reduce natriuretic and antihypertensive effects."
+  },
+  "telmisartan": {
+    "generic_name": "TELMISARTAN",
+    "brand_names": ["TELMA", "TAZLOC", "MICARDIS"],
+    "pharmacologic_class": "Angiotensin II Receptor Blocker",
+    "boxed_warning": "Monitor renal function and serum potassium in elderly patients.",
+    "warnings": "Symptomatic hypotension may occur in volume- or salt-depleted patients (e.g., those treated vigorously with diuretics).",
+    "drug_interactions": "NSAIDs and loop diuretics may increase risk of renal impairment."
+  },
+  "metformin": {
+    "generic_name": "METFORMIN HYDROCHLORIDE",
+    "brand_names": ["GLYCOMET", "GLUCOPHAGE"],
+    "pharmacologic_class": "Biguanide",
+    "boxed_warning": "Lactic acidosis risk increases with acute renal impairment or severe dehydration.",
+    "warnings": "Assess eGFR regularly; temporarily discontinue if severe volume depletion occurs.",
+    "drug_interactions": "Monitor blood glucose when co-administered with loop diuretics."
+  },
+  "paracetamol": {
+    "generic_name": "ACETAMINOPHEN",
+    "brand_names": ["DOLO", "CROCIN", "CALPOL"],
+    "pharmacologic_class": "Analgesic/Antipyretic",
+    "boxed_warning": "Do not exceed 4,000 mg in 24 hours; hepatotoxicity risk with duplicate acetaminophen products.",
+    "warnings": "Check all combination medicines for hidden acetaminophen.",
+    "drug_interactions": "Minimal renal interaction compared to NSAIDs."
+  },
+  "aspirin": {
+    "generic_name": "ASPIRIN",
+    "brand_names": ["ECOSPRIN"],
+    "pharmacologic_class": "Antiplatelet",
+    "boxed_warning": "Increased risk of gastrointestinal bleeding in elderly patients.",
+    "warnings": "Use caution in patients with asthma or peptic ulcer history.",
+    "drug_interactions": "Ibuprofen may interfere with antiplatelet effect."
+  },
+  "atorvastatin": {
+    "generic_name": "ATORVASTATIN CALCIUM",
+    "brand_names": ["ATORVA", "LIPITOR"],
+    "pharmacologic_class": "HMG-CoA Reductase Inhibitor",
+    "boxed_warning": "Report unexplained muscle pain or weakness.",
+    "warnings": "Take consistently in the evening.",
+    "drug_interactions": "Avoid excessive grapefruit consumption."
+  },
+  "pantoprazole": {
+    "generic_name": "PANTOPRAZOLE SODIUM",
+    "brand_names": ["PAN", "PAN-D"],
+    "pharmacologic_class": "Proton Pump Inhibitor",
+    "boxed_warning": "Take 30 minutes before breakfast.",
+    "warnings": "Long-term use may lower magnesium and vitamin B12.",
+    "drug_interactions": "Minimal clinically significant CYP interactions."
+  }
+}

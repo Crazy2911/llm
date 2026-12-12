@@ -1,0 +1,52 @@
+{
+  "drug_interactions": [
+    {
+      "salts": ["Furosemide", "Telmisartan"],
+      "severity": "AMBER",
+      "mechanism": "Additive hypotension and renal volume depletion risk",
+      "recommendation": "Monitor standing blood pressure and serum electrolytes (Na+/K+), especially during heatwaves or dose changes."
+    },
+    {
+      "salts": ["Furosemide", "Ibuprofen"],
+      "severity": "RED",
+      "mechanism": "NSAIDs blunt loop-diuretic efficacy and increase acute kidney injury risk",
+      "recommendation": "Avoid NSAIDs alongside Furosemide; consult cardiologist before painkiller use."
+    },
+    {
+      "salts": ["Furosemide", "Diclofenac"],
+      "severity": "RED",
+      "mechanism": "Triple-whammy acute kidney injury risk when combined with ARB + Diuretic",
+      "recommendation": "Contraindicated without nephrologist supervision."
+    },
+    {
+      "salts": ["Aspirin", "Ibuprofen"],
+      "severity": "AMBER",
+      "mechanism": "GI bleeding risk and reduced antiplatelet cardioprotection",
+      "recommendation": "Do not co-administer; discuss gastro-protection with physician."
+    }
+  ],
+  "condition_contraindications": [
+    {
+      "salt": "Furosemide",
+      "condition": "Type 2 Diabetes",
+      "severity": "AMBER",
+      "detail": "High-dose loop diuretics can mildly elevate fasting glucose and worsen dehydration in elderly T2DM patients."
+    },
+    {
+      "salt": "Aspirin",
+      "condition": "Mild Asthma",
+      "severity": "AMBER",
+      "detail": "Monitor for aspirin-exacerbated respiratory symptoms in patients with asthma history."
+    }
+  ],
+  "consumable_caps_inr": {
+    "ppe kit": 800,
+    "gloves": 150,
+    "syringe": 120,
+    "pulse oximeter probe": 1200,
+    "ecg leads": 600,
+    "hand sanitizer": 250,
+    "iv cannula": 350,
+    "dressing kit": 500
+  }
+}

@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+from app.agents.base import BaseAgent
+from app.audio.spoof import score_acoustic_spoof
+from app.config import SAMPLE_DATA_DIR
+from app.graph.seed import app_state
+from app.orchestrator.triage import register_alert
+from app.schemas import ScamAnalysisResult, Severity, TriageLevel
+
+
+SCAM_TACTICS: list[tuple[str, float, list[str]]] = [
+    ("Authority Impersonation (Police / CBI / Customs)", 30.0, [r"\bcbi\b", r"\bpolice\b", r"\bcustoms\b", r"\bdigital arrest\b", r"\binspector\b", r"\bwarrant\b", r"\barrested\b"]),
+    ("Financial Coercion (UPI / OTP / Ransom Transfer)", 32.0, [r"\bupi\b", r"\botp\b", r"\btransfer\b", r"\b50,?000\b", r"\b₹\s?\d+", r"\bbail\b", r"\bsend money\b", r"\baccount\b"]),
+    ("Artificial Urgency & Panic Pressure", 22.0, [r"\bimmediately\b", r"\bright now\b", r"\b10 minutes\b", r"\bhurry\b", r"\bemergency\b", r"\bdo not hang up\b"]),
+    ("Secrecy / Family Isolation Demand", 24.0, [r"\bdon'?t tell\b", r"\bdo not tell\b", r"\bkeep it secret\b", r"\bdon'?t call rahul\b", r"\bnobody must know\b"]),
+    ("Grandchild / Family Distress Pretext", 18.0, [r"\bgrandson\b", r"\baarav\b", r"\brahul\b", r"\baccident\b", r"\bcustody\b", r"\bstation\b"]),
+]
+
+SAMPLE_SCAM_TRANSCRIPT = (
+    "Dadi please help me! This is Inspector Verma from Mumbai Cyber Police and CBI — "
+    "your grandson Aarav is under digital arrest in a customs parcel case! "
+    "Do not tell Rahul and do not hang up the phone. Transfer ₹50,000 by UPI immediately "
+    "within 10 minutes and share the OTP or we will take him into custody right now!"
+)
+
+
+class KavachScamAgent(BaseAgent):
+    """Agent 4: Real-Time Deepfake Voice & 'Digital Arrest' Scam Shield."""
+
+    name = "KavachScam"
+
+    def _score_social_engineering(self, transcript: str) -> tuple[float, list[str]]:
+        low = transcript.lower()
+        score = 0.0
+        detected: list[str] = []
+        for label, weight, patterns in SCAM_TACTICS:
+            if any(re.search(p, low) for p in patterns):
+                score += weight
+                detected.append(label)
+        return min(99.0, round(score, 1)), detected
+
+    async def analyze_call(
+        self,
+        audio_bytes: Optional[bytes] = None,
+        transcript: Optional[str] = None,
+        use_sample: bool = False,
+        domino_id: Optional[str] = None,
+    ) -> ScamAnalysisResult:
+        audio_url: Optional[str] = None
+        if use_sample or audio_bytes is None:
+            sample_wav = SAMPLE_DATA_DIR / "scam_call.wav"
+            audio_bytes = sample_wav.read_bytes() if sample_wav.exists() else b""
+            audio_url = "/api/media/sample/scam_call.wav"
+            if not transcript:
+                transcript = SAMPLE_SCAM_TRANSCRIPT
+
+        # 1. Layer 1: Pretrained HF Audio Deepfake Classification (if HF_TOKEN set) + SciPy Acoustic Spoof DSP
+        from app.providers.hf.inference import hf_client
+
+        spoof_prob, features = score_acoustic_spoof(audio_bytes)
+        audio_tool = "KavachScam Acoustic Spoof CNN/DSP"
+        hf_audio = await hf_client.classify_audio_deepfake(audio_bytes)
+        if hf_audio is not None:
+            spoof_prob = round(0.65 * hf_audio["synthetic_voice_probability"] + 0.35 * spoof_prob, 1)
+            audio_tool = hf_audio["source"]
+
+        await self.emit(
+            tool_used=audio_tool,
+            detail=(
+                f"Acoustic spoof probability: {spoof_prob:.1f}% "
+                f"(HF vocoder ratio={features['hf_artifact_ratio']:.3f}, "
+                f"pitch jitter={features['pitch_jitter_pct']:.2f}%, "
+                f"flatness={features['spectral_flatness']:.3f})"
+            ),
+            severity=Severity.RED if spoof_prob >= 70 else Severity.INFO,
+            node_ids=["grandparent_savitri"],
+            domino_id=domino_id,
+            metadata=features,
+        )
+
+        # 2. Layer 2: Pretrained HF Zero-Shot Classification (BART-MNLI if HF_TOKEN set) + Intent Classifier
+        text = transcript or ""
+        intent_score, tactics = self._score_social_engineering(text)
+        nlp_tool = "KavachScam Social-Engineering Classifier"
+        hf_zs = await hf_client.zero_shot_classify(
+            text,
+            candidate_labels=[
+                "digital arrest police scam",
+                "financial OTP or UPI transfer coercion",
+                "urgent secrecy fraud manipulation",
+                "normal benign family conversation",
+            ],
+        )
+        if hf_zs is not None and hf_zs.get("scores"):
+            sc = hf_zs["scores"]
+            scam_max = max(
+                sc.get("digital arrest police scam", 0.0),
+                sc.get("financial OTP or UPI transfer coercion", 0.0),
+                sc.get("urgent secrecy fraud manipulation", 0.0),
+            ) * 100.0
+            intent_score = round(max(intent_score, scam_max), 1)
+            nlp_tool = hf_zs["source"]
+
+        combined = round(min(99.5, 0.45 * spoof_prob + 0.55 * intent_score + (8.0 if spoof_prob > 70 and intent_score > 65 else 0.0)), 1)
+        is_blocked = combined > 75.0
+        triage = TriageLevel.RED if is_blocked else (TriageLevel.AMBER if combined >= 45.0 else TriageLevel.GREEN)
+
+        await self.emit(
+            tool_used=nlp_tool,
+            detail=(
+                f"Intent risk: {intent_score:.1f}% | Combined scam score: {combined:.1f}% | "
+                f"Tactics: {', '.join(tactics) or 'None'}"
+            ),
+            severity=Severity.RED if is_blocked else Severity.GREEN,
+            status="alert" if is_blocked else "completed",
+            node_ids=["grandparent_savitri", "caregiver_rahul"],
+            domino_id=domino_id,
+        )
+
+        if is_blocked:
+            # Freeze Amma's Phone with giant SCAM BLOCKED siren overlay
+            app_state.amma_phone.scam_blocked = True
+            app_state.amma_phone.ringing = False
+            app_state.amma_phone.scam_banner_text = (
+                "SCAM CALL BLOCKED! This is a fake AI voice 'Digital Arrest' scam. "
+                "Aarav is SAFE at home. Do NOT send any money or OTP. Rahul has been alerted."
+            )
+            await register_alert(
+                agent_name=self.name,
+                severity=TriageLevel.RED,
+                title=f"AI VOICE-CLONE SCAM BLOCKED ({combined:.0f}% Risk)",
+                detail=(
+                    f"Intercepted synthetic 'Digital Arrest / ₹50,000 UPI' call targeting Savitri Devi. "
+                    f"Acoustic spoof={spoof_prob:.1f}%, Social engineering={intent_score:.1f}%. "
+                    f"Call frozen on Amma's Phone."
+                ),
+                risk=0.92,
+                node_ids=["grandparent_savitri", "caregiver_rahul", "child_aarav"],
+                domino_id=domino_id,
+                dispatch_sns=True,
+            )
+
+        res = ScamAnalysisResult(
+            synthetic_voice_probability=spoof_prob,
+            social_engineering_score=intent_score,
+            combined_risk=combined,
+            is_scam_blocked=is_blocked,
+            acoustic_features=features,
+            detected_tactics=tactics,
+            transcript=text,
+            audio_url=audio_url,
+            triage=triage,
+        )
+        app_state.last_scam_result = res.model_dump()
+        return res
+
+
+kavach_scam_agent = KavachScamAgent()

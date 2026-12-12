@@ -1,0 +1,26 @@
+{
+  "parent": {
+    "city": "Vijayawada (Kanuru)",
+    "lat": 16.5062,
+    "lon": 80.6480,
+    "temperature_c": 31.4,
+    "apparent_temperature_c": 34.8,
+    "humidity_pct": 62,
+    "wind_kmh": 11.2,
+    "pm2_5": 68.4,
+    "us_aqi": 156,
+    "source": "Open-Meteo (cached)"
+  },
+  "engineer": {
+    "city": "Bengaluru",
+    "lat": 12.9716,
+    "lon": 77.5946,
+    "temperature_c": 24.5,
+    "apparent_temperature_c": 25.1,
+    "humidity_pct": 58,
+    "wind_kmh": 9.5,
+    "pm2_5": 28.2,
+    "us_aqi": 84,
+    "source": "Open-Meteo (cached)"
+  }
+}

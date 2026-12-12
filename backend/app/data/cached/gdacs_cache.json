@@ -1,0 +1,30 @@
+{
+  "events": [
+    {
+      "event_id": "GDACS-TC-BAY-2026",
+      "event_type": "TC",
+      "event_name": "Bay of Bengal Depression / Coastal Heat-Cyclone Watch",
+      "alert_level": "Orange",
+      "country": "India",
+      "lat": 16.18,
+      "lon": 81.13,
+      "distance_km": 63.4,
+      "description": "Coastal Andhra Pradesh heatwave & gusty wind advisory near Krishna district.",
+      "from_date": "2026-12-10",
+      "source": "GDACS (cached)"
+    },
+    {
+      "event_id": "GDACS-FL-GODAVARI-2026",
+      "event_type": "FL",
+      "event_name": "Krishna-Godavari Basin Waterlogging Watch",
+      "alert_level": "Green",
+      "country": "India",
+      "lat": 16.95,
+      "lon": 81.78,
+      "distance_km": 131.0,
+      "description": "Localized low-lying drainage advisory.",
+      "from_date": "2026-12-09",
+      "source": "GDACS (cached)"
+    }
+  ]
+}

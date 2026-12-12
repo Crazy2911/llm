@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_ROOT.parent
+STATE_DIR = BACKEND_ROOT / ".state"
+MEDIA_CACHE_DIR = STATE_DIR / "media"
+DATA_DIR = Path(__file__).resolve().parent / "data"
+SAMPLE_DATA_DIR = BACKEND_ROOT / "sample_data"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    use_aws: bool = False
+    demo_resilience_mode: bool = True
+    external_api_timeout_sec: float = 4.0
+
+    # AWS Regions & Credentials (Single-region us-west-2 supports Luma Ray2, Stability, Comprehend Medical, Rerank 3.5, Titan v2, Polly & Web Search)
+    aws_region: str = "us-west-2"
+    aws_bedrock_region: str = "us-west-2"
+    aws_luma_region: str = "us-west-2"
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_session_token: str = ""
+
+    # 2-Tier Amazon Bedrock Model Router (All Current Non-Retired 2026 Models)
+    bedrock_fast_model_id: str = "amazon.nova-lite-v1:0"
+    bedrock_micro_model_id: str = "amazon.nova-micro-v1:0"
+    bedrock_model_id: str = ""
+    bedrock_deep_model_id: str = ""
+    bedrock_secondary_model_id: str = "anthropic.claude-sonnet-4-6"
+
+    # Non-Retired Image & Video Gen (Stability AI + Luma Ray2)
+    bedrock_image_model_id: str = "stability.stable-image-core-v1:1"
+    bedrock_image_secondary_model_id: str = "stability.sd3-5-large-v1:0"
+    luma_ray2_model_id: str = "luma.ray-v2:0"
+
+    # Dense Vector Embeddings & Cross-Encoder Reranking
+    bedrock_embed_model_id: str = "amazon.titan-embed-text-v2:0"
+    bedrock_rerank_model_id: str = "cohere.rerank-v3-5:0"
+
+    # Bedrock Guardrails Policy Layer
+    bedrock_guardrail_id: str = ""
+    bedrock_guardrail_version: str = "DRAFT"
+
+    # Hugging Face Pretrained Inference (Optional — graceful fallback when unset)
+    hf_token: str = ""
+    hf_audio_deepfake_model: str = "mo-thecreator/Deepfake-audio-detection"
+    hf_zero_shot_model: str = "facebook/bart-large-mnli"
+
+    bedrock_max_tokens: int = 1024
+    crag_score_threshold: float = 0.35
+    aws_budget_soft_cap_usd: float = 40.0
+
+    aws_s3_bucket: str = "kutumbos-demo-artifacts"
+    aws_dynamodb_prefix: str = "kutumbos_"
+    aws_sns_topic_arn: str = ""
+    sns_topic_arn: str = ""
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    aws_polly_voice_id: str = "Kajal"
+    alert_engineer_email: str = "rahul.sharma@example.com"
+    alert_engineer_phone: str = "+919876543210"
+    alert_neighbor_phone: str = "+919848012345"
+
+    # Family seed coordinates
+    parent_lat: float = 16.5062
+    parent_lon: float = 80.6480
+    parent_city: str = "Vijayawada (Kanuru)"
+    engineer_lat: float = 12.9716
+    engineer_lon: float = 77.5946
+    engineer_city: str = "Bengaluru"
+
+    # Production CORS (comma-separated ALLOWED_ORIGINS env var + Amplify regex)
+    allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001"
+
+    @property
+    def effective_nova_pro_model_id(self) -> str:
+        """Auto-select region-matched Bedrock Nova Pro cross-region inference profile."""
+        explicit = (self.bedrock_deep_model_id or self.bedrock_model_id or "").strip()
+        reg = (self.aws_bedrock_region or self.aws_region or "us-west-2").lower()
+        if reg.startswith("us-"):
+            region_default = "us.amazon.nova-pro-v1:0"
+        elif reg.startswith("eu-"):
+            region_default = "eu.amazon.nova-pro-v1:0"
+        elif reg.startswith("ap-"):
+            region_default = "apac.amazon.nova-pro-v1:0"
+        else:
+            region_default = "us.amazon.nova-pro-v1:0"
+
+        if not explicit:
+            return region_default
+        # Guard against cross-region Nova Pro mismatch (e.g. apac.* profile accidentally sent to us-west-2)
+        if "amazon.nova-pro" in explicit:
+            return region_default
+        return explicit
+
+    @property
+    def effective_sns_topic_arn(self) -> str:
+        return self.sns_topic_arn or self.aws_sns_topic_arn
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+
+settings = Settings()

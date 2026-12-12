@@ -1,0 +1,247 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CheckCircle2, ExternalLink, FileSearch, Globe, Landmark, Upload } from "lucide-react";
+import { apiGet, apiPost, apiPostForm } from "@/lib/api";
+import { useKutumbStore } from "@/lib/store";
+
+export function SarkariPanel() {
+  const refreshAll = useKutumbStore((s) => s.refreshAll);
+  const [schemes, setSchemes] = useState<any[]>([]);
+  const [billAudit, setBillAudit] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [liveRefreshNote, setLiveRefreshNote] = useState("");
+
+  useEffect(() => {
+    apiGet<{ schemes: any[] }>("/api/sarkari/schemes")
+      .then((res) => setSchemes(res.schemes || []))
+      .catch(() => {});
+    apiGet<{ bill_audit: any }>("/api/sarkari/bill-latest")
+      .then((res) => {
+        if (res.bill_audit) setBillAudit(res.bill_audit);
+      })
+      .catch(() => {});
+  }, []);
+
+  const auditSampleBill = async () => {
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("use_sample", "true");
+      const res = await apiPostForm<any>("/api/sarkari/bill-audit", fd);
+      setBillAudit(res);
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadBill = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("bill", file);
+      fd.append("use_sample", "false");
+      const res = await apiPostForm<any>("/api/sarkari/bill-audit", fd);
+      setBillAudit(res);
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshLivePortal = async () => {
+    setBusy(true);
+    try {
+      const res = await apiPost<any>("/api/schemes/refresh-live", {});
+      setLiveRefreshNote(
+        `Indexed ${res.chars_indexed} chars from ${res.title} into Vector GraphRAG (top_score=${res.top_rerank_score}).`
+      );
+      const updated = await apiGet<{ schemes: any[] }>("/api/sarkari/schemes");
+      setSchemes(updated.schemes || []);
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* SarkariHaq Matched Schemes */}
+      <div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-300">
+            <Landmark className="h-4 w-4" />
+            SarkariHaq — Auto-Matched Government Schemes (Vector GraphRAG)
+          </div>
+          <button
+            onClick={refreshLivePortal}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 py-1 text-xs font-semibold text-teal-200 hover:bg-teal-500/25 disabled:opacity-50"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            Refresh Live Govt Portal
+          </button>
+        </div>
+        {liveRefreshNote && (
+          <p className="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-1.5 text-[11px] text-emerald-200">
+            {liveRefreshNote}
+          </p>
+        )}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {schemes.map((s) => (
+            <div key={s.id} className="rounded-xl border border-teal-500/30 bg-slate-900/80 p-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="font-bold text-white">{s.title}</h4>
+                <a
+                  href={s.official_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-teal-300 hover:text-teal-200"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+              <div className="mt-1 inline-block rounded bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
+                Eligible: {s.matched_member}
+              </div>
+              <p className="mt-1.5 text-slate-300">{s.benefit}</p>
+              <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
+                {(s.checklist || []).slice(0, 3).map((step: string, i: number) => (
+                  <li key={i} className="flex items-start gap-1.5">
+                    <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                    <span>{step}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* BillAudit */}
+      <div className="border-t border-slate-800 pt-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+            <FileSearch className="h-4 w-4" />
+            BillAudit — Hospital Overcharge & Insurance Exclusion Auditor
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+              <Upload className="h-3.5 w-3.5" />
+              Upload Hospital Bill PDF
+              <input type="file" accept=".pdf" onChange={uploadBill} className="hidden" />
+            </label>
+            <button
+              onClick={auditSampleBill}
+              disabled={busy}
+              className="rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-teal-500 disabled:opacity-50"
+            >
+              {busy ? "Auditing Bill..." : "Audit Sample Hospital Bill"}
+            </button>
+          </div>
+        </div>
+
+        {billAudit && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                <div className="text-[10px] text-slate-400">Total Billed</div>
+                <div className="text-base font-bold text-white">
+                  ₹{Number(billAudit.total_billed_inr).toLocaleString("en-IN")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3">
+                <div className="text-[10px] text-emerald-300">Potential Overcharge Recovery</div>
+                <div className="text-base font-extrabold text-emerald-300">
+                  ₹{Number(billAudit.potential_savings_inr).toLocaleString("en-IN")}
+                </div>
+              </div>
+              <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3">
+                <div className="text-[10px] text-amber-300">Flags Detected</div>
+                <div className="text-base font-bold text-amber-200">
+                  {(billAudit.duplicates?.length || 0) + (billAudit.overcharges?.length || 0)} Issues
+                </div>
+              </div>
+            </div>
+
+            {/* Itemized Hospital Bill Table */}
+            {(billAudit.line_items || []).length > 0 && (
+              <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-slate-800 bg-slate-900/90 text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Line Item</th>
+                      <th className="px-2 py-2 text-right">Qty</th>
+                      <th className="px-2 py-2 text-right">Unit (₹)</th>
+                      <th className="px-3 py-2 text-right">Total (₹)</th>
+                      <th className="px-3 py-2">Audit Flag</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {billAudit.line_items.map((li: any, idx: number) => {
+                      const isDup = (billAudit.duplicates || []).some(
+                        (d: any) => d.item === li.description && d.date === li.date
+                      );
+                      const isOver = (billAudit.overcharges || []).some(
+                        (o: any) => o.item === li.description
+                      );
+                      return (
+                        <tr
+                          key={idx}
+                          className={isDup || isOver ? "bg-rose-950/30 text-rose-100" : "text-slate-300"}
+                        >
+                          <td className="px-3 py-1.5 font-mono">{li.date}</td>
+                          <td className="px-3 py-1.5 font-medium">{li.description}</td>
+                          <td className="px-2 py-1.5 text-right">{li.qty}</td>
+                          <td className="px-2 py-1.5 text-right">₹{li.unit_price}</td>
+                          <td className="px-3 py-1.5 text-right font-semibold">₹{li.total}</td>
+                          <td className="px-3 py-1.5">
+                            {isDup ? (
+                              <span className="rounded bg-rose-500/30 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">
+                                DUPLICATE
+                              </span>
+                            ) : isOver ? (
+                              <span className="rounded bg-amber-500/30 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                INFLATED CAP
+                              </span>
+                            ) : (
+                              <span className="text-emerald-400">OK</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {[...(billAudit.duplicates || []), ...(billAudit.overcharges || [])].map(
+              (f: any, idx: number) => (
+                <div
+                  key={idx}
+                  className="rounded-xl border border-rose-500/30 bg-rose-950/25 p-2.5 text-rose-100"
+                >
+                  <strong className="text-rose-300">[{f.issue}]</strong> {f.item} — {f.explanation}
+                </div>
+              )
+            )}
+
+            {(billAudit.insurance_exclusions || []).map((ex: any, idx: number) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-2.5 text-amber-100"
+              >
+                <strong className="text-amber-300">{ex.clause}:</strong> {ex.plain_english}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
