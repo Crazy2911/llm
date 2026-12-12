@@ -81,33 +81,27 @@ def run_live_aws_checks() -> int:
         emb = json.loads(resp["body"].read())["embedding"]
         return f"model={settings.bedrock_embed_model_id}, dim={len(emb)}"
 
-    # 3. Bedrock Cohere Rerank 3.5
-    def _check_rerank() -> str:
-        agent_rt = br_sess.client("bedrock-agent-runtime")
-        model_arn = f"arn:aws:bedrock:{bedrock_region}::foundation-model/{settings.bedrock_rerank_model_id}"
-        resp = agent_rt.rerank(
-            queries=[{"type": "TEXT", "textQuery": {"text": "duplicate loop diuretic Furosemide"}}],
-            sources=[
-                {"type": "INLINE", "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": "Lasix 40mg and Frusenex 40mg both contain Furosemide."}}},
-                {"type": "INLINE", "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": "Aarav bedtime story about Diwali clay lamps."}}},
-            ],
-            rerankingConfiguration={
-                "type": "BEDROCK_RERANKING_MODEL",
-                "bedrockRerankingConfiguration": {
-                    "modelConfiguration": {"modelArn": model_arn},
-                    "numberOfResults": 2,
-                },
-            },
+    # 3. Bedrock Nova Micro (fast routing / translation / RAG reranking)
+    def _check_nova_micro() -> str:
+        br = br_sess.client("bedrock-runtime")
+        micro = settings.effective_nova_micro_model_id
+        resp = br.converse(
+            modelId=micro,
+            messages=[{"role": "user", "content": [{"text": "Translate 'Drink water' to Hindi. Reply with Hindi only."}]}],
+            inferenceConfig={"maxTokens": 24, "temperature": 0.0},
         )
-        top = resp["results"][0]
-        return f"model={settings.bedrock_rerank_model_id}, top_idx={top['index']}, score={top['relevanceScore']:.3f}"
+        txt = resp["output"]["message"]["content"][0]["text"].strip()
+        return f"model={micro}, reply={txt!r}"
 
-    # 4. Amazon Comprehend Medical
-    def _check_comprehend_medical() -> str:
-        cm = sess.client("comprehendmedical")
-        resp = cm.detect_entities_v2(Text="Patient takes Lasix 40mg once daily for hypertension.")
-        ents = [e["Text"] for e in resp.get("Entities", [])]
-        return f"entities={ents}"
+    # 4. Amazon Rekognition (word BBox OCR + label vision)
+    def _check_rekognition() -> str:
+        from app.config import SAMPLE_DATA_DIR
+
+        rek = sess.client("rekognition")
+        sample_img = (SAMPLE_DATA_DIR / "prescription_strip.png").read_bytes()
+        resp = rek.detect_text(Image={"Bytes": sample_img})
+        words = [d["DetectedText"] for d in resp.get("TextDetections", []) if d.get("Type") == "WORD"]
+        return f"detect_text words={len(words)} (sample={words[:4]})"
 
     # 5. Amazon Polly (Kajal Neural en-IN)
     def _check_polly() -> str:
@@ -133,8 +127,8 @@ def run_live_aws_checks() -> int:
 
     _run("1. Bedrock Nova Pro", _check_nova_pro)
     _run("2. Bedrock Titan Embed v2", _check_titan_embed)
-    _run("3. Bedrock Cohere Rerank 3.5", _check_rerank)
-    _run("4. Comprehend Medical", _check_comprehend_medical)
+    _run("3. Bedrock Nova Micro", _check_nova_micro)
+    _run("4. Amazon Rekognition", _check_rekognition)
     _run("5. Amazon Polly (Kajal)", _check_polly)
     _run("6. Amazon S3 Bucket", _check_s3)
 

@@ -150,8 +150,52 @@ class CrossEncoderReranker:
         if not candidates:
             return [], "Reranker (empty)"
 
-        # 1. Amazon Bedrock Rerank API (Cohere Rerank 3.5) when USE_AWS=true
-        if settings.use_aws:
+        # 1. Amazon Bedrock Reranking when USE_AWS=true:
+        #    - Default (ap-southeast-2 zero AccessDenied latency): Titan Embed v2 cosine similarity
+        #      + live Bedrock Nova Micro (`apac.amazon.nova-micro-v1:0`) relevance reranker
+        #    - Optional Cohere Rerank 3.5 when `AWS_ENABLE_COHERE_RERANK=true`
+        if settings.use_aws and not settings.use_cohere_rerank_api:
+            try:
+                br = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
+                micro_id = settings.effective_nova_micro_model_id
+                listing = "\n".join(
+                    f"[{idx}] {c.get('_doc_text', '')[:320]}"
+                    for idx, c in enumerate(candidates[:10])
+                )
+                prompt = (
+                    f"Score relevance (0.0 to 1.0) of each document for the query: {query!r}\n"
+                    'Return ONLY strict JSON array like [{"index":0,"score":0.95}, ...].\n\n'
+                    f"DOCUMENTS:\n{listing}"
+                )
+                resp = br.converse(
+                    modelId=micro_id,
+                    messages=[{"role": "user", "content": [{"text": prompt}]}],
+                    inferenceConfig={"maxTokens": 256, "temperature": 0.0},
+                )
+                track_aws_cost(0.00006)
+                blocks = resp.get("output", {}).get("message", {}).get("content", [])
+                raw = "".join(b.get("text", "") for b in blocks if "text" in b).strip()
+                arr_match = re.search(r"\[.*\]", raw, re.S)
+                llm_scores: dict[int, float] = {}
+                if arr_match:
+                    for item in json.loads(arr_match.group(0)):
+                        if isinstance(item, dict) and "index" in item and "score" in item:
+                            llm_scores[int(item["index"])] = max(0.0, min(1.0, float(item["score"])))
+
+                reranked = []
+                for idx, cand in enumerate(candidates):
+                    titan_sim = float(cand.get("_score", 0.35))
+                    nova_sc = llm_scores.get(idx, titan_sim)
+                    # Blend Titan Embed v2 cosine similarity (40%) + Bedrock Nova Micro relevance (60%)
+                    blended = round(min(0.995, max(0.0, 0.40 * titan_sim + 0.60 * nova_sc)), 4)
+                    reranked.append({**cand, "_rerank_score": blended})
+                reranked.sort(key=lambda x: x["_rerank_score"], reverse=True)
+                return reranked[:top_n], f"Titan Embed v2 + Bedrock Nova Micro Rerank ({micro_id})"
+            except Exception:
+                if not settings.demo_resilience_mode:
+                    raise
+
+        if settings.use_cohere_rerank_api:
             try:
                 client = get_boto_session(settings.aws_bedrock_region).client("bedrock-agent-runtime")
                 model_arn = (

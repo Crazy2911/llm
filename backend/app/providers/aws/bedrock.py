@@ -89,17 +89,24 @@ class AwsBedrockLLMProvider(LLMProvider):
             return text, tokens, est_usd
 
         def _call_with_secondary() -> tuple[str, str, int, float]:
-            candidates = [primary_model]
             reg = (settings.aws_bedrock_region or settings.aws_region or "").lower()
             prefix = "apac." if reg.startswith("ap-") else ("eu." if reg.startswith("eu-") else ("us." if reg.startswith("us-") else ""))
+            candidates: list[str] = []
+            # In ap-southeast-2, route fast tier straight to verified apac.amazon.nova-micro-v1:0 on attempt #1
+            if tier == "fast" and reg == "ap-southeast-2":
+                candidates.append(settings.effective_nova_micro_model_id)
+            candidates.append(primary_model)
             if prefix and not primary_model.startswith(("us.", "eu.", "apac.", "au.", "global.")):
                 candidates.append(f"{prefix}{primary_model}")
             candidates.append(secondary_model)
             if prefix and not secondary_model.startswith(("us.", "eu.", "apac.", "au.", "global.")):
                 candidates.append(f"{prefix}{secondary_model}")
 
+            seen: set[str] = set()
+            deduped = [c for c in candidates if not (c in seen or seen.add(c))]
+
             last_err: Optional[Exception] = None
-            for cand in candidates:
+            for cand in deduped:
                 try:
                     text, tokens, cost = _invoke(cand)
                     return text, cand, tokens, cost

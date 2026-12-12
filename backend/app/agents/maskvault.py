@@ -179,14 +179,36 @@ class MaskVaultAgent(BaseAgent):
 
         w, h = img.size
 
-        # 1. AWS Textract WORD bounding boxes
+        # 1. Live Amazon Rekognition (`detect_text`) WORD bounding boxes (verified live in ap-southeast-2, zero Textract SCP block)
         if settings.use_aws:
+            try:
+                from app.providers.aws.session import get_boto_session, track_aws_cost
+
+                rek = get_boto_session(settings.aws_region).client("rekognition")
+                resp = rek.detect_text(Image={"Bytes": image_bytes})
+                track_aws_cost(0.001)
+                boxes: list[dict[str, Any]] = []
+                for det in resp.get("TextDetections", []):
+                    if det.get("Type") == "WORD" and det.get("DetectedText") and det.get("Geometry"):
+                        bb = det["Geometry"]["BoundingBox"]
+                        x0 = max(0, int(bb["Left"] * w) - 3)
+                        y0 = max(0, int(bb["Top"] * h) - 2)
+                        x1 = min(w, int((bb["Left"] + bb["Width"]) * w) + 3)
+                        y1 = min(h, int((bb["Top"] + bb["Height"]) * h) + 2)
+                        boxes.append({"text": det["DetectedText"], "box": (x0, y0, x1, y1)})
+                if boxes:
+                    return boxes, "AWS Rekognition Word-BBox OCR"
+            except Exception:
+                pass
+
+        # 1b. Optional AWS Textract WORD bounding boxes (only when AWS_ENABLE_TEXTRACT=true)
+        if settings.use_textract_api:
             try:
                 from app.providers.aws.session import get_boto_session
 
                 textract = get_boto_session(settings.aws_region).client("textract")
                 resp = textract.detect_document_text(Document={"Bytes": image_bytes})
-                boxes: list[dict[str, Any]] = []
+                boxes = []
                 for blk in resp.get("Blocks", []):
                     if blk.get("BlockType") == "WORD" and blk.get("Text"):
                         bb = blk["Geometry"]["BoundingBox"]

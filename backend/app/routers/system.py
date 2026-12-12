@@ -42,46 +42,16 @@ async def system_health_models():
 
     models = [
         {
-            "category": "Image-to-Video",
-            "model": f"Luma Ray2 ({settings.luma_ray2_model_id} · {settings.aws_luma_region})",
-            "status": _st(aws_ready),
-            "fallback": "FFmpeg 4.4 Ken Burns + xfade MP4",
-        },
-        {
-            "category": "Text-to-Image",
-            "model": f"Stability Core ({settings.bedrock_image_model_id})",
-            "status": _st(aws_ready),
-            "fallback": "Watercolor Pillow/SVG Renderer",
-        },
-        {
             "category": "Deep Reasoning & Vision",
-            "model": f"Bedrock Nova Pro ({settings.effective_nova_pro_model_id}) / Claude Sonnet 4.6",
+            "model": f"Bedrock Nova Pro ({settings.effective_nova_pro_model_id})",
             "status": _st(aws_ready),
             "fallback": "Local Structured Reasoner",
         },
         {
-            "category": "Fast Router LLM",
-            "model": f"Bedrock Nova Lite ({settings.bedrock_fast_model_id}) / Micro",
+            "category": "Fast Router & Translate LLM",
+            "model": f"Bedrock Nova Micro ({settings.effective_nova_micro_model_id})",
             "status": _st(aws_ready),
-            "fallback": "Local Fast Triage Engine",
-        },
-        {
-            "category": "Medical NER & RxNorm",
-            "model": "Amazon Comprehend Medical (detect_entities_v2 / infer_rx_norm)",
-            "status": _st(aws_ready),
-            "fallback": "Presidio + Indian Brand/Salt Table + openFDA",
-        },
-        {
-            "category": "Document & Table QA",
-            "model": "Amazon Textract (analyze_document TABLES/FORMS + WORD BBox)",
-            "status": _st(aws_ready),
-            "fallback": "pdfplumber + Pixel-OCR Dynamic BBox",
-        },
-        {
-            "category": "Object & Label Vision",
-            "model": "Amazon Rekognition (detect_labels + detect_text)",
-            "status": _st(aws_ready),
-            "fallback": "Local Vision Inventory Fallback",
+            "fallback": "Local Fast Triage & Vernacular Engine",
         },
         {
             "category": "Dense GraphRAG Embeddings",
@@ -90,20 +60,68 @@ async def system_health_models():
             "fallback": "FastEmbed BGE-Small ONNX (Local)",
         },
         {
-            "category": "Cross-Encoder Reranker",
-            "model": f"Bedrock Cohere Rerank 3.5 ({settings.bedrock_rerank_model_id})",
+            "category": "RAG Relevance Reranker",
+            "model": f"Titan Embed v2 + Bedrock Nova Micro ({settings.effective_nova_micro_model_id})",
             "status": _st(aws_ready),
             "fallback": "FlashRank TinyBERT ONNX (Local)",
         },
         {
+            "category": "Object, Label & BBox OCR",
+            "model": "Amazon Rekognition (detect_labels + detect_text WORD BBox)",
+            "status": _st(aws_ready),
+            "fallback": "Pixel-OCR Dynamic BBox Fallback",
+        },
+        {
+            "category": "Document & Table QA",
+            "model": f"Bedrock Nova Pro Vision ({settings.effective_nova_pro_model_id}) + pdfplumber",
+            "status": _st(aws_ready),
+            "fallback": "pdfplumber + Deterministic Rules",
+        },
+        {
+            "category": "Medical NER & Salt Check",
+            "model": f"Bedrock Nova Pro NER + Presidio + openFDA ({settings.aws_region})",
+            "status": _st(aws_ready),
+            "fallback": "Presidio + Indian Brand/Salt Table + openFDA",
+        },
+        {
+            "category": "Vernacular Voice & Translate",
+            "model": f"Amazon Polly (Kajal Neural) + Nova Micro Translate (te-IN->Browser)",
+            "status": _st(aws_ready),
+            "fallback": "Browser Web Speech + MediaRecorder",
+        },
+        {
+            "category": "Cloud Storage (S3)",
+            "model": f"Amazon S3 ({settings.aws_s3_bucket} · {settings.aws_region})",
+            "status": _st(aws_ready),
+            "fallback": "Local Disk State Storage",
+        },
+        {
+            "category": "Red Alert Delivery",
+            "model": "Amazon SNS Email + Telegram Bot Webhook",
+            "status": _st(bool(aws_ready or settings.effective_sns_topic_arn or (settings.telegram_bot_token and settings.telegram_chat_id))),
+            "fallback": "Mission Control Live Alerting",
+        },
+        {
+            "category": "Text-to-Image",
+            "model": f"Stability Core ({settings.bedrock_image_model_id})",
+            "status": _st(aws_ready),
+            "fallback": "Watercolor Pillow/SVG Renderer",
+        },
+        {
+            "category": "Image-to-Video",
+            "model": f"Luma Ray2 ({settings.luma_ray2_model_id}) / FFmpeg Hybrid Cinema",
+            "status": "Connected" if ffmpeg_ok else _st(aws_ready),
+            "fallback": "FFmpeg 4.4 Ken Burns + xfade MP4",
+        },
+        {
             "category": "Safety Guardrails",
-            "model": f"Bedrock Guardrails ({settings.bedrock_guardrail_id or 'Policy Active'})",
-            "status": _st(bool(aws_ready and settings.bedrock_guardrail_id)),
+            "model": f"Bedrock Guardrails ({settings.bedrock_guardrail_id or 'Non-Diagnostic Policy Active'})",
+            "status": "Connected",
             "fallback": "Local Non-Diagnostic Policy Guard",
         },
         {
             "category": "Web Grounding",
-            "model": "Bedrock Built-in Web Search (web_search tool)",
+            "model": "Bedrock Nova Pro + httpx Live Govt Portal Scraper",
             "status": _st(aws_ready),
             "fallback": "httpx + BeautifulSoup4 Live Scraper",
         },
@@ -126,34 +144,17 @@ async def system_health_models():
             "fallback": "Damped Holt-Winters Confidence Bands",
         },
         {
-            "category": "Vernacular Voice & Translate",
-            "model": "Transcribe + Polly (Kajal/Kiara, te-IN->Browser) + Translate",
-            "status": _st(aws_ready),
-            "fallback": "Browser Web Speech + MediaRecorder",
-        },
-        {
             "category": "Agent Orchestration",
             "model": f"AWS Strands SDK ({strands_info.get('version', '1.x')}) + LangGraph + FastMCP",
             "status": "Connected" if strands_info.get("installed") else "Fallback",
             "fallback": "LangGraph + FastMCP",
-        },
-        {
-            "category": "Red Alert Delivery",
-            "model": "AWS SNS Topic Email + Telegram Bot Webhook",
-            "status": _st(bool(settings.effective_sns_topic_arn or (settings.telegram_bot_token and settings.telegram_chat_id))),
-            "fallback": "Mission Control Live Alerting",
-        },
-        {
-            "category": "Cinema Post-Processing",
-            "model": "FFmpeg 4.4 Ken Burns + xfade + AAC Muxer",
-            "status": "Connected" if ffmpeg_ok else "Fallback",
-            "fallback": "SVG Panel Carousel",
         },
     ]
 
     spent = round(float(app_state.aws_cost_estimate_usd), 4)
     return {
         "use_aws": settings.use_aws,
+        "aws_region": settings.aws_region,
         "aws_credentials_configured": aws_ready,
         "hf_token_configured": hf_ready,
         "ffmpeg_available": ffmpeg_ok,

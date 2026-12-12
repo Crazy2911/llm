@@ -248,16 +248,17 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         async def _aws_ocr() -> str:
             if providers.aws_ocr:
                 return await providers.aws_ocr.extract_text(pdf_bytes, filename)
-            raise RuntimeError("AWS Textract not configured")
+            raise RuntimeError("AWS Document OCR not configured")
 
         async def _local_ocr() -> str:
             return await providers.ocr.extract_text(pdf_bytes, filename)
 
+        primary_bill_ocr = "AWS Textract" if settings.use_textract_api else "AWS Rekognition + Bedrock Nova Pro + pdfplumber"
         raw_text, ocr_tool = await with_fallback(
             _aws_ocr,
             _local_ocr,
             agent_name=self.name,
-            primary_tool="AWS Textract",
+            primary_tool=primary_bill_ocr,
             fallback_tool="Local pdfplumber",
             domino_id=domino_id,
         )
@@ -280,6 +281,38 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                         "total": int(m.group(5)),
                     }
                 )
+
+        # Unseen hospital bill format fallback: parse tables via live Bedrock Nova Pro when USE_AWS=true
+        if not line_items and settings.use_aws and providers.aws_llm:
+            try:
+                llm_json = await providers.aws_llm.generate_text(
+                    prompt=(
+                        "Extract itemized hospital bill charges from this redacted bill text. "
+                        "Return ONLY a JSON array of objects with keys: "
+                        '[{"date":"YYYY-MM-DD","description":"...","qty":1,"unit_price":1000,"total":1000}].\n\n'
+                        f"{redaction.redacted_text[:5000]}"
+                    ),
+                    context={"agent_name": self.name, "tier": "deep", "domino_id": domino_id},
+                )
+                arr_m = re.search(r"\[.*\]", llm_json, re.S)
+                if arr_m:
+                    for row in json.loads(arr_m.group(0)):
+                        if isinstance(row, dict) and row.get("description"):
+                            qty = max(1, int(float(row.get("qty", 1) or 1)))
+                            total = int(float(row.get("total", 0) or 0))
+                            unit = int(float(row.get("unit_price", total // qty if qty else total) or 0))
+                            if total > 0:
+                                line_items.append(
+                                    {
+                                        "date": str(row.get("date", "2026-01-01"))[:10],
+                                        "description": str(row["description"]).strip(),
+                                        "qty": qty,
+                                        "unit_price": unit,
+                                        "total": total,
+                                    }
+                                )
+            except Exception:
+                pass
 
         # 1. Duplicate line item check
         seen: dict[tuple[str, str, int], dict[str, Any]] = {}

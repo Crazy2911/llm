@@ -73,20 +73,22 @@ class DischargeShieldAgent(BaseAgent):
         image_bytes: Optional[bytes] = None,
         domino_id: Optional[str] = None,
     ) -> DischargeAuditResult:
-        # 1. OCR Extraction (AWS Textract when USE_AWS=true; pdfplumber locally)
+        # 1. OCR Extraction (Rekognition + Bedrock Nova Pro Vision + pdfplumber when USE_AWS=true; pdfplumber locally)
         async def _aws_ocr() -> str:
             if providers.aws_ocr:
                 return await providers.aws_ocr.extract_text(pdf_bytes, filename)
-            raise RuntimeError("AWS Textract not configured")
+            raise RuntimeError("AWS Document OCR not configured")
 
         async def _local_ocr() -> str:
             return await providers.ocr.extract_text(pdf_bytes, filename)
 
+        from app.config import settings as _cfg
+        primary_ocr_label = "AWS Textract" if _cfg.use_textract_api else "AWS Rekognition + Bedrock Nova Pro + pdfplumber"
         raw_text, ocr_tool = await with_fallback(
             _aws_ocr,
             _local_ocr,
             agent_name=self.name,
-            primary_tool="AWS Textract",
+            primary_tool=primary_ocr_label,
             fallback_tool="Local pdfplumber",
             domino_id=domino_id,
         )
@@ -107,11 +109,10 @@ class DischargeShieldAgent(BaseAgent):
             "text/plain",
         )
 
-        # 3. Extract structured medications: Amazon Comprehend Medical (RxNorm/NER) when USE_AWS=true,
-        # merged with Indian brand-to-generic lookup + Rekognition + Bedrock Converse pill-strip vision
+        # 3. Extract structured medications: Bedrock Nova Pro Medical NER (ap-southeast-2 verified) /
+        # Comprehend Medical (opt-in) merged with Indian brand-to-generic lookup + openFDA + Rekognition + Nova Pro Vision
         extracted = self._parse_medications_deterministic(redaction.redacted_text)
         ner_note = ""
-        from app.config import settings as _cfg
         if _cfg.use_aws:
             try:
                 from app.providers.aws.comprehend_medical import comprehend_medical_provider
@@ -132,7 +133,7 @@ class DischargeShieldAgent(BaseAgent):
                             )
                         )
                         existing_brands.add(bname.lower())
-                ner_note = " + AWS Comprehend Medical (RxNorm)"
+                ner_note = f" + {cm_res.get('source', 'Bedrock Nova Pro Medical NER')}"
             except Exception:
                 pass
 

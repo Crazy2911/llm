@@ -12,11 +12,14 @@ from app.providers.base import OCRProvider
 
 class AwsTextractOCRProvider(OCRProvider):
     """
-    Amazon Textract (`analyze_document` with TABLES & FORMS for unseen hospital bills/prescriptions,
-    plus async S3 `start_document_analysis` for multi-page PDFs).
+    Verified ap-southeast-2 Document & Image Extraction Provider:
+      - Default (zero AccessDenied latency in ap-southeast-2 sandbox SCP):
+        * Images: live Amazon Rekognition (`detect_text`) + Bedrock Nova Pro Vision (`apac.amazon.nova-pro-v1:0`)
+        * PDFs: `pdfplumber` text/table extraction + Bedrock Nova Pro structured cleanup on sparse scans
+      - Optional Textract path (when `AWS_ENABLE_TEXTRACT=true`): Amazon Textract TABLES/FORMS.
     """
 
-    tool_label = "AWS Textract (TABLES/FORMS)"
+    tool_label = "AWS Rekognition + Bedrock Nova Pro + pdfplumber"
 
     def _blocks_to_text_and_tables(self, blocks: list[dict[str, Any]]) -> tuple[str, list[list[str]]]:
         by_id = {b["Id"]: b for b in blocks if "Id" in b}
@@ -49,6 +52,84 @@ class AwsTextractOCRProvider(OCRProvider):
 
         return "\n".join(lines), rows_out
 
+    def _extract_via_verified_services(
+        self, file_bytes: bytes, filename: str
+    ) -> tuple[str, list[list[str]]]:
+        """Zero-Textract live path: pdfplumber (PDF) or Rekognition detect_text + Bedrock Nova Pro Vision (image)."""
+        import io
+
+        sess = get_boto_session(settings.aws_region)
+        low_name = filename.lower()
+
+        if low_name.endswith(".pdf"):
+            text_parts: list[str] = []
+            tables_out: list[list[str]] = []
+            try:
+                import pdfplumber
+
+                with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                    for page in pdf.pages:
+                        pt = page.extract_text() or ""
+                        if pt.strip():
+                            text_parts.append(pt)
+                        for tbl in page.extract_tables() or []:
+                            for row in tbl:
+                                clean_row = [(c or "").strip() for c in row]
+                                if any(clean_row):
+                                    tables_out.append(clean_row)
+            except Exception:
+                pass
+            extracted = "\n".join(text_parts).strip()
+            if extracted:
+                return extracted, tables_out
+            return file_bytes.decode("utf-8", errors="ignore"), tables_out
+
+        # Image upload (PNG/JPG/WEBP): Live Amazon Rekognition detect_text + Bedrock Nova Pro Vision
+        lines: list[str] = []
+        try:
+            rek = sess.client("rekognition")
+            rek_resp = rek.detect_text(Image={"Bytes": file_bytes})
+            track_aws_cost(0.001)
+            lines = [
+                d["DetectedText"]
+                for d in rek_resp.get("TextDetections", [])
+                if d.get("Type") == "LINE" and float(d.get("Confidence", 0.0)) >= 65.0
+            ]
+        except Exception:
+            pass
+
+        # Enrich with Bedrock Nova Pro Vision for dense prescriptions / hospital bill tables
+        vision_text = ""
+        try:
+            br = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
+            fmt = "png" if file_bytes[:8].startswith(b"\x89PNG") else "jpeg"
+            resp = br.converse(
+                modelId=settings.effective_nova_pro_model_id,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"image": {"format": fmt, "source": {"bytes": file_bytes}}},
+                            {
+                                "text": (
+                                    "Transcribe all medications, dosages, frequencies, or itemized bill lines "
+                                    "verbatim from this document image. Preserve table rows on separate lines."
+                                )
+                            },
+                        ],
+                    }
+                ],
+                inferenceConfig={"maxTokens": 900, "temperature": 0.1},
+            )
+            track_aws_cost(0.0025)
+            blocks = resp.get("output", {}).get("message", {}).get("content", [])
+            vision_text = "".join(b.get("text", "") for b in blocks if "text" in b).strip()
+        except Exception:
+            pass
+
+        combined = "\n".join(part for part in ["\n".join(lines), vision_text] if part.strip()).strip()
+        return combined, []
+
     async def extract_text(self, file_bytes: bytes, filename: str) -> str:
         text, _ = await self.extract_text_and_tables(file_bytes, filename)
         return text
@@ -56,6 +137,9 @@ class AwsTextractOCRProvider(OCRProvider):
     async def extract_text_and_tables(
         self, file_bytes: bytes, filename: str
     ) -> tuple[str, list[list[str]]]:
+        if not settings.use_textract_api:
+            return await asyncio.to_thread(self._extract_via_verified_services, file_bytes, filename)
+
         def _call() -> tuple[str, list[list[str]]]:
             sess = get_boto_session(settings.aws_region)
             textract = sess.client("textract")
