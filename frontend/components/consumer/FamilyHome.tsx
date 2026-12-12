@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   BellOff,
@@ -247,8 +248,8 @@ export function FamilyHome() {
 
         {/* Family Quick Strip */}
         <div className="mt-6 grid grid-cols-1 gap-3 border-t border-[#ECE7DF] pt-5 sm:grid-cols-3">
-          <button
-            onClick={() => setPersona("amma")}
+          <Link
+            href="/amma"
             className="flex items-center justify-between rounded-2xl border border-[#ECE7DF] bg-white/90 px-4 py-3 text-left transition hover:border-[#2E7D5B]/40"
           >
             <div className="flex items-center gap-3">
@@ -257,14 +258,14 @@ export function FamilyHome() {
               </div>
               <div>
                 <div className="text-xs font-bold text-[#1F2937]">Amma (Savitri, 72)</div>
-                <div className="text-[11px] text-[#6B7280]">Kanuru, Vijayawada · Tap to call</div>
+                <div className="text-[11px] text-[#6B7280]">Kanuru · Dedicated Voice Kiosk</div>
               </div>
             </div>
-            <span className="text-xs font-semibold text-[#2E7D5B]">Open →</span>
-          </button>
+            <span className="text-xs font-semibold text-[#2E7D5B]">/amma →</span>
+          </Link>
 
-          <button
-            onClick={() => setPersona("aarav")}
+          <Link
+            href="/aarav"
             className="flex items-center justify-between rounded-2xl border border-[#ECE7DF] bg-white/90 px-4 py-3 text-left transition hover:border-[#2E7D5B]/40"
           >
             <div className="flex items-center gap-3">
@@ -274,12 +275,12 @@ export function FamilyHome() {
               <div>
                 <div className="text-xs font-bold text-[#1F2937]">Aarav (7, Grade 2)</div>
                 <div className="text-[11px] text-[#6B7280]">
-                  {storybooks.length} bedtime stories ready for 8:30 PM
+                  {storybooks.length} stories · Kids Cinema
                 </div>
               </div>
             </div>
-            <span className="text-xs font-semibold text-[#2E7D5B]">Watch →</span>
-          </button>
+            <span className="text-xs font-semibold text-[#2E7D5B]">/aarav →</span>
+          </Link>
 
           <button
             onClick={() => setActiveAgentModal("kathapulse")}

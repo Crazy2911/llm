@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.events import event_bus
 from app.graph.seed import seed_initial_state
-from app.routers import agents, dominoes, events, family, graph, media, system
+from app.routers import agents, dominoes, events, family, graph, media, system, voice
 from app.schemas import Severity
 
 
@@ -57,6 +57,7 @@ app.include_router(dominoes.router)
 app.include_router(agents.router)
 app.include_router(media.router)
 app.include_router(system.router)
+app.include_router(voice.router)
 
 
 @app.get("/.well-known/agent.json", tags=["a2a"])

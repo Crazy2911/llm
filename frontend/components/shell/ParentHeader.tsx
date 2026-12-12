@@ -1,0 +1,106 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { ChevronDown, Film, HeartHandshake, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { useKutumbStore } from "@/lib/store";
+import { PairDevicesModal } from "@/components/consumer/PairDevicesModal";
+
+export function ParentHeader() {
+  const xrayMode = useKutumbStore((s) => s.xrayMode);
+  const setXrayMode = useKutumbStore((s) => s.setXrayMode);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 border-b border-[#ECE7DF] bg-[#FAF8F5]/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          {/* Warm Parent Brand */}
+          <Link href="/parent" className="flex items-center gap-3 text-left">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2E7D5B] text-white shadow-sm">
+              <HeartHandshake className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold tracking-tight text-[#1F2937]">KutumbOS</span>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#2E7D5B]">
+                  Parent Home
+                </span>
+              </div>
+              <p className="text-xs text-[#6B7280]">Rahul · Quiet circle of care for Amma &amp; Aarav</p>
+            </div>
+          </Link>
+
+          {/* Right Controls: Pair Devices (QR), Subtle Device Preview, Developer X-Ray Mode */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setPairOpen(true)}
+              data-testid="pair-devices-btn"
+              className="flex items-center gap-1.5 rounded-full border border-[#2E7D5B]/35 bg-emerald-50/80 px-3.5 py-2 text-xs font-semibold text-[#2E7D5B] transition hover:bg-emerald-100"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              Pair Family Devices (QR)
+            </button>
+
+            {/* Subtle Preview Device View dropdown for solo laptop testing */}
+            <div className="relative">
+              <button
+                onClick={() => setPreviewMenuOpen(!previewMenuOpen)}
+                data-testid="preview-device-btn"
+                className="flex items-center gap-1.5 rounded-full border border-[#DFD8CC] bg-white px-3.5 py-2 text-xs font-semibold text-[#4B5563] transition hover:border-[#2E7D5B]/40 hover:text-[#1F2937]"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#6B7280]" />
+                Preview Device View
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              {previewMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#ECE7DF] bg-white p-1.5 shadow-xl">
+                  <Link
+                    href="/amma"
+                    onClick={() => setPreviewMenuOpen(false)}
+                    data-testid="preview-amma-link"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-[#1F2937] hover:bg-[#FAF8F5]"
+                  >
+                    <PhoneCall className="h-4 w-4 text-[#2E7D5B]" />
+                    <div>
+                      <div>Amma&apos;s Voice Kiosk</div>
+                      <div className="text-[10px] font-normal text-[#6B7280]">/amma · PIN 1234 to exit</div>
+                    </div>
+                  </Link>
+                  <Link
+                    href="/aarav"
+                    onClick={() => setPreviewMenuOpen(false)}
+                    data-testid="preview-aarav-link"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-[#1F2937] hover:bg-[#FAF8F5]"
+                  >
+                    <Film className="h-4 w-4 text-[#D97706]" />
+                    <div>
+                      <div>Aarav&apos;s Storybook Cinema</div>
+                      <div className="text-[10px] font-normal text-[#6B7280]">/aarav · PIN 1234 to exit</div>
+                    </div>
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => setXrayMode(!xrayMode)}
+              data-testid="xray-toggle-btn"
+              className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
+                xrayMode
+                  ? "border-slate-800 bg-[#0F172A] text-cyan-300 shadow-md"
+                  : "border-[#DFD8CC] bg-white text-[#4B5563] hover:border-[#2E7D5B]/50 hover:text-[#1F2937]"
+              }`}
+            >
+              <Zap className={`h-3.5 w-3.5 ${xrayMode ? "text-amber-400" : "text-[#D97706]"}`} />
+              Developer X-Ray Mode
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <PairDevicesModal open={pairOpen} onClose={() => setPairOpen(false)} />
+    </>
+  );
+}

@@ -1,0 +1,497 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  CloudSun,
+  Loader2,
+  Mic,
+  MicOff,
+  PhoneCall,
+  Pill,
+  ShieldAlert,
+  Upload,
+  Volume2,
+} from "lucide-react";
+import { apiPost, apiPostForm, mediaUrl } from "@/lib/api";
+import { useKutumbStore } from "@/lib/store";
+import { useEventStream } from "@/lib/useEventStream";
+import { speakBrowserText, stopBrowserSpeech } from "@/lib/tts";
+import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
+
+const GREETINGS: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
+  "en-IN":
+    "Namaste Amma! Tap the big green circle and say: Tell a story, Read my medicines, Check the weather, or Call for help.",
+  "hi-IN":
+    "नमस्ते अम्मा! बड़े हरे गोले को दबाएँ और बोलें: कहानी सुनाओ, दवाई बताओ, मौसम बताओ, या मदद बुलाओ।",
+  "te-IN":
+    "నమస్కారం అమ్మా! పెద్ద ఆకుపచ్చ బటన్ నొక్కి చెప్పండి: కథ చెప్తాను, మందులు చెప్పు, వాతావరణం చెప్పు, లేదా సహాయం కావాలి.",
+};
+
+const QUICK_TILES: Array<{
+  id: string;
+  label: Record<"en-IN" | "hi-IN" | "te-IN", string>;
+  transcript: Record<"en-IN" | "hi-IN" | "te-IN", string>;
+  icon: any;
+  style: string;
+}> = [
+  {
+    id: "story",
+    label: { "en-IN": "Story", "hi-IN": "कहानी", "te-IN": "కథ" },
+    transcript: {
+      "en-IN": "Record a bedtime story for Aarav",
+      "hi-IN": "आरव के लिए कहानी सुनाना है",
+      "te-IN": "ఆరవ్ కోసం కథ చెప్తాను",
+    },
+    icon: BookOpen,
+    style: "bg-[#14532D] hover:bg-[#166534] text-white border-[#14532D]",
+  },
+  {
+    id: "medicines",
+    label: { "en-IN": "Medicines", "hi-IN": "दवाई", "te-IN": "మందులు" },
+    transcript: {
+      "en-IN": "Read my medicines for today",
+      "hi-IN": "आज की दवाई बताओ",
+      "te-IN": "ఈరోజు మందులు చెప్పు",
+    },
+    icon: Pill,
+    style: "bg-[#1E3A8A] hover:bg-[#1E40AF] text-white border-[#1E3A8A]",
+  },
+  {
+    id: "weather",
+    label: { "en-IN": "Weather", "hi-IN": "मौसम", "te-IN": "వాతావరణం" },
+    transcript: {
+      "en-IN": "Check weather and heat today",
+      "hi-IN": "आज मौसम कैसा है",
+      "te-IN": "ఈరోజు వాతావరణం ఎలా ఉంది",
+    },
+    icon: CloudSun,
+    style: "bg-[#92400E] hover:bg-[#B45309] text-white border-[#92400E]",
+  },
+  {
+    id: "help",
+    label: { "en-IN": "Emergency Help", "hi-IN": "आपात मदद", "te-IN": "సహాయం" },
+    transcript: {
+      "en-IN": "Emergency help call Rahul right now",
+      "hi-IN": "मदद चाहिए राहुल को बुलाओ",
+      "te-IN": "సహాయం కావాలి రాహుల్‌కు ఫోన్ చేయండి",
+    },
+    icon: AlertTriangle,
+    style: "bg-[#991B1B] hover:bg-[#B91C1C] text-white border-[#991B1B]",
+  },
+];
+
+export function AmmaKiosk() {
+  useEventStream();
+
+  const ammaPhone = useKutumbStore((s) => s.ammaPhone);
+  const refreshAll = useKutumbStore((s) => s.refreshAll);
+
+  const [lang, setLang] = useState<"en-IN" | "hi-IN" | "te-IN">("en-IN");
+  const [greeted, setGreeted] = useState(false);
+  const [listeningCmd, setListeningCmd] = useState(false);
+  const [recordingStory, setRecordingStory] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [spokenText, setSpokenText] = useState(GREETINGS["en-IN"]);
+  const [activeAction, setActiveAction] = useState<string>("IDLE");
+
+  const recRef = useRef<any>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const storyTranscriptRef = useRef<string>("");
+  const startMsRef = useRef<number>(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopBrowserSpeech();
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const playAudible = (text: string, audioUrl?: string | null, l: "en-IN" | "hi-IN" | "te-IN" = lang) => {
+    setSpokenText(text);
+    if (audioUrl) {
+      const a = new Audio(mediaUrl(audioUrl));
+      a.play().catch(() => speakBrowserText(text, l));
+    } else {
+      speakBrowserText(text, l);
+    }
+  };
+
+  // Unlock browser autoplay on first tap and greet Amma warmly
+  const unlockAndGreet = (targetLang = lang) => {
+    if (!greeted) {
+      setGreeted(true);
+      playAudible(GREETINGS[targetLang], null, targetLang);
+    }
+  };
+
+  const executeVoiceIntent = async (transcript: string, l = lang) => {
+    setGreeted(true);
+    try {
+      const res = await apiPost<any>("/api/voice/route-intent", {
+        persona: "amma",
+        transcript,
+        language: l,
+        last_spoken: spokenText,
+      });
+      setActiveAction(res.action);
+      playAudible(res.spoken_response, res.audio_url, l);
+      await refreshAll();
+      if (res.action === "RECORD_STORY") {
+        // Ready story recorder pane cleanly
+      }
+    } catch {
+      playAudible("Amma, please tap again gently.", null, l);
+    }
+  };
+
+  // Giant Pulsing Tap & Speak Orb
+  const handleOrbTap = async () => {
+    if (!greeted) {
+      setGreeted(true);
+      playAudible(GREETINGS[lang], null, lang);
+      return;
+    }
+
+    if (recordingStory) {
+      stopStoryRecording();
+      return;
+    }
+
+    if (listeningCmd) {
+      setListeningCmd(false);
+      try {
+        recRef.current?.stop();
+      } catch {}
+      return;
+    }
+
+    const SpeechRec =
+      typeof window !== "undefined"
+        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        : null;
+
+    if (!SpeechRec) {
+      // Headless / no SpeechRec browser: run live voice-intent greeting or repeat cleanly
+      await executeVoiceIntent("Read my medicines for today", lang);
+      return;
+    }
+
+    try {
+      stopBrowserSpeech();
+      const rec = new SpeechRec();
+      rec.lang = lang;
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.onresult = (ev: any) => {
+        const text = ev.results?.[0]?.[0]?.transcript || "";
+        setListeningCmd(false);
+        if (text.trim()) {
+          executeVoiceIntent(text, lang);
+        }
+      };
+      rec.onerror = () => setListeningCmd(false);
+      rec.onend = () => setListeningCmd(false);
+      recRef.current = rec;
+      rec.start();
+      setListeningCmd(true);
+      setSpokenText(
+        lang === "hi-IN"
+          ? "सुन रही हूँ अम्मा... बोलिए!"
+          : lang === "te-IN"
+          ? "వింటున్నాను అమ్మా... చెప్పండి!"
+          : "Listening warmly, Amma... speak now!"
+      );
+    } catch {
+      setListeningCmd(false);
+    }
+  };
+
+  const startStoryRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      storyTranscriptRef.current = "";
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecRef.current = mr;
+      startMsRef.current = performance.now();
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      mr.onstop = async () => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        stream.getTracks().forEach((t) => t.stop());
+        const dur = Math.max(1.0, (performance.now() - startMsRef.current) / 1000);
+        const blob = new Blob(chunksRef.current, { type: mimeType || "audio/webm" });
+        await uploadRealVoice(blob, "amma_kiosk_story.webm", dur);
+      };
+      mr.start(250);
+      setElapsedSec(0);
+      setRecordingStory(true);
+      timerRef.current = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    } catch {
+      playAudible(
+        "Microphone is not connected here, Amma. You can upload a voice clip below.",
+        null,
+        lang
+      );
+    }
+  };
+
+  const stopStoryRecording = () => {
+    setRecordingStory(false);
+    if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+      mediaRecRef.current.stop();
+    }
+  };
+
+  const uploadRealVoice = async (blob: Blob, filename: string, durSec: number) => {
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("audio", blob, filename);
+      fd.append("title", "Amma's Evening Story");
+      fd.append(
+        "transcript",
+        storyTranscriptRef.current ||
+          "Tonight I remember our golden lanterns floating along the Krishna river in Vijayawada. Goodnight little Aarav!"
+      );
+      fd.append("language", lang);
+      fd.append("duration_sec", String(Number(durSec.toFixed(2))));
+      await apiPostForm("/api/kathapulse/story-audio", fd);
+      playAudible(
+        "Thank you Amma! Your real voice bedtime movie is now ready on Aarav's tablet!",
+        null,
+        lang
+      );
+      setActiveAction("STORY_SAVED");
+      await refreshAll();
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleClipUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadRealVoice(file, file.name, 5.0);
+    e.target.value = "";
+  };
+
+  const answerWelfareOk = async () => {
+    stopBrowserSpeech();
+    await apiPost("/api/vision/welfare-response", {
+      alert_id: ammaPhone.welfare_alert_id,
+      responded_ok: true,
+      transcript: "Yes, I am okay",
+    });
+    playAudible("So glad you are safe, Amma!", null, lang);
+    await refreshAll();
+  };
+
+  return (
+    <div
+      data-testid="amma-kiosk-screen"
+      onClick={() => unlockAndGreet(lang)}
+      className="min-h-screen bg-[#FAF8F5] px-4 py-6 text-[#111827] flex flex-col items-center justify-center"
+    >
+      {/* Discreet Parent PIN Exit Lock (ONLY exit back to /parent) */}
+      <ParentPinExitButton />
+
+      {/* Full-Screen High-Contrast Red SCAM CALL BLOCKED Shield */}
+      {ammaPhone.scam_blocked && (
+        <div
+          data-testid="amma-scam-banner"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#991B1B] p-8 text-center text-white"
+        >
+          <ShieldAlert className="h-24 w-24 animate-bounce text-white" />
+          <h1 className="mt-5 text-4xl font-black tracking-tight sm:text-5xl">
+            SCAM CALL BLOCKED
+          </h1>
+          <p className="mt-4 max-w-xl text-2xl font-semibold leading-relaxed text-rose-50">
+            {ammaPhone.scam_banner_text}
+          </p>
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              await apiPost("/api/amma/clear-scam");
+              await refreshAll();
+            }}
+            className="mt-8 rounded-3xl bg-white px-10 py-5 text-2xl font-black text-[#991B1B] shadow-2xl"
+          >
+            I Understand
+          </button>
+        </div>
+      )}
+
+      <div className="w-full max-w-xl space-y-6">
+        {/* Giant Language Switcher (High Contrast >7:1) */}
+        <div className="flex justify-center gap-2.5">
+          {(
+            [
+              ["en-IN", "English"],
+              ["hi-IN", "हिन्दी"],
+              ["te-IN", "తెలుగు"],
+            ] as const
+          ).map(([code, label]) => (
+            <button
+              key={code}
+              onClick={(e) => {
+                e.stopPropagation();
+                setLang(code);
+                setGreeted(true);
+                playAudible(GREETINGS[code], null, code);
+              }}
+              className={`rounded-2xl px-6 py-3 text-base font-extrabold transition ${
+                lang === code
+                  ? "bg-[#111827] text-white shadow-md"
+                  : "border-2 border-[#111827]/20 bg-white text-[#111827]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Centerpiece: Giant Pulsing Tap & Speak Orb */}
+        <div className="flex flex-col items-center text-center">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOrbTap();
+            }}
+            data-testid="amma-voice-orb"
+            className="group relative flex h-52 w-52 items-center justify-center rounded-full focus:outline-none"
+          >
+            <span
+              className={`absolute inset-0 rounded-full ${
+                recordingStory || listeningCmd
+                  ? "bg-[#B91C1C]/25 animate-pulse-ring"
+                  : "bg-[#14532D]/20 animate-pulse-ring"
+              }`}
+            />
+            <span
+              className={`relative flex h-44 w-44 flex-col items-center justify-center rounded-full shadow-2xl transition transform group-active:scale-95 ${
+                recordingStory || listeningCmd
+                  ? "bg-[#991B1B] text-white"
+                  : "bg-[#14532D] text-white"
+              }`}
+            >
+              {recordingStory ? (
+                <MicOff className="h-14 w-14" />
+              ) : (
+                <Mic className={`h-14 w-14 ${listeningCmd ? "animate-pulse" : ""}`} />
+              )}
+              <span className="mt-2 text-lg font-black tracking-wide">
+                {recordingStory
+                  ? `STOP (${elapsedSec}s)`
+                  : listeningCmd
+                  ? "LISTENING..."
+                  : "TAP & SPEAK"}
+              </span>
+            </span>
+          </button>
+
+          {/* Large High-Contrast Spoken Response Display */}
+          <div
+            data-testid="amma-spoken-display"
+            className="mt-5 w-full rounded-3xl border-2 border-[#111827]/15 bg-white p-5 text-xl font-bold leading-relaxed text-[#111827] shadow-sm"
+          >
+            <div className="mb-1 flex items-center justify-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#14532D]">
+              <Volume2 className="h-4 w-4" />
+              {activeAction === "IDLE" ? "Voice Ready" : activeAction.replace("_", " ")}
+            </div>
+            {spokenText}
+          </div>
+        </div>
+
+        {/* Welfare Fall Check Override Buttons */}
+        {ammaPhone.welfare_check_active && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                answerWelfareOk();
+              }}
+              className="flex items-center justify-center gap-3 rounded-3xl bg-[#14532D] py-6 text-2xl font-black text-white shadow-xl"
+            >
+              <CheckCircle2 className="h-8 w-8" />
+              YES, I&apos;M FINE
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                executeVoiceIntent("Emergency help call Rahul", lang);
+              }}
+              className="flex items-center justify-center gap-3 rounded-3xl bg-[#991B1B] py-6 text-2xl font-black text-white shadow-xl"
+            >
+              <PhoneCall className="h-8 w-8" />
+              CALL RAHUL
+            </button>
+          </div>
+        )}
+
+        {/* Story Recorder Strip when RECORD_STORY triggered */}
+        {activeAction === "RECORD_STORY" && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex flex-wrap items-center justify-center gap-3 rounded-3xl border-2 border-[#14532D] bg-emerald-50 p-4"
+          >
+            <button
+              onClick={() => (recordingStory ? stopStoryRecording() : startStoryRecording())}
+              disabled={uploading}
+              className="flex items-center gap-2 rounded-2xl bg-[#14532D] px-6 py-3.5 text-base font-black text-white"
+            >
+              {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Mic className="h-5 w-5" />}
+              {recordingStory ? `Stop & Send (${elapsedSec}s)` : "Start Recording Story"}
+            </button>
+            <label className="flex cursor-pointer items-center gap-2 rounded-2xl border-2 border-[#14532D] bg-white px-5 py-3.5 text-sm font-extrabold text-[#14532D]">
+              <Upload className="h-4 w-4" />
+              Upload Clip
+              <input
+                type="file"
+                accept="audio/*,.wav,.mp3,.webm"
+                onChange={handleClipUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* 4 Giant >7:1 High-Contrast Picture Buttons (Every tap speaks confirmation aloud) */}
+        <div className="grid grid-cols-2 gap-3.5">
+          {QUICK_TILES.map((tile) => {
+            const Icon = tile.icon;
+            return (
+              <button
+                key={tile.id}
+                data-testid={`amma-tile-${tile.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  executeVoiceIntent(tile.transcript[lang], lang);
+                }}
+                className={`flex flex-col items-center justify-center gap-2.5 rounded-3xl border-2 py-7 px-4 shadow-lg transition active:scale-95 ${tile.style}`}
+              >
+                <Icon className="h-11 w-11" />
+                <span className="text-xl font-black tracking-tight">{tile.label[lang]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
