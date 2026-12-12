@@ -16,7 +16,7 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     plan: standard
-    region: oregon
+    region: singapore
     healthCheckPath: /health
     envVars:
       - key: PORT
@@ -26,13 +26,13 @@ services:
       - key: DEMO_RESILIENCE_MODE
         value: "true"
       - key: AWS_REGION
-        value: "us-west-2"
+        value: "ap-southeast-2"
       - key: AWS_BEDROCK_REGION
-        value: "us-west-2"
+        value: "ap-southeast-2"
       - key: AWS_LUMA_REGION
-        value: "us-west-2"
+        value: "ap-southeast-2"
       - key: BEDROCK_DEEP_MODEL_ID
-        value: "us.amazon.nova-pro-v1:0"
+        value: "apac.amazon.nova-pro-v1:0"
       - key: ALLOWED_ORIGINS
         value: "http://localhost:3000"
       - key: AWS_ACCESS_KEY_ID

@@ -23,10 +23,10 @@ class Settings(BaseSettings):
     demo_resilience_mode: bool = True
     external_api_timeout_sec: float = 4.0
 
-    # AWS Regions & Credentials (Single-region us-west-2 supports Luma Ray2, Stability, Comprehend Medical, Rerank 3.5, Titan v2, Polly & Web Search)
-    aws_region: str = "us-west-2"
-    aws_bedrock_region: str = "us-west-2"
-    aws_luma_region: str = "us-west-2"
+    # AWS Regions & Credentials (Default ap-southeast-2 Sydney; Nova Pro auto-matches apac./us./eu.)
+    aws_region: str = "ap-southeast-2"
+    aws_bedrock_region: str = "ap-southeast-2"
+    aws_luma_region: str = "ap-southeast-2"
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
     aws_session_token: str = ""

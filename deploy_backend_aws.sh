@@ -7,7 +7,7 @@ set -euo pipefail
 # directly into Amazon ECS Express Mode + AWS Amplify Hosting.
 # =============================================================================
 
-AWS_REGION="${AWS_REGION:-us-west-2}"
+AWS_REGION="${AWS_REGION:-ap-southeast-2}"
 REPO_NAME="${ECR_REPO_NAME:-kutumbos-backend}"
 IMAGE_TAG="${IMAGE_TAG:-latest}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

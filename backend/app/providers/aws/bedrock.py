@@ -89,12 +89,23 @@ class AwsBedrockLLMProvider(LLMProvider):
             return text, tokens, est_usd
 
         def _call_with_secondary() -> tuple[str, str, int, float]:
-            try:
-                text, tokens, cost = _invoke(primary_model)
-                return text, primary_model, tokens, cost
-            except Exception:
-                text, tokens, cost = _invoke(secondary_model)
-                return text, secondary_model, tokens, cost
+            candidates = [primary_model]
+            reg = (settings.aws_bedrock_region or settings.aws_region or "").lower()
+            prefix = "apac." if reg.startswith("ap-") else ("eu." if reg.startswith("eu-") else ("us." if reg.startswith("us-") else ""))
+            if prefix and not primary_model.startswith(("us.", "eu.", "apac.", "au.", "global.")):
+                candidates.append(f"{prefix}{primary_model}")
+            candidates.append(secondary_model)
+            if prefix and not secondary_model.startswith(("us.", "eu.", "apac.", "au.", "global.")):
+                candidates.append(f"{prefix}{secondary_model}")
+
+            last_err: Optional[Exception] = None
+            for cand in candidates:
+                try:
+                    text, tokens, cost = _invoke(cand)
+                    return text, cand, tokens, cost
+                except Exception as exc:
+                    last_err = exc
+            raise last_err if last_err else RuntimeError("Bedrock Converse invocation failed")
 
         text, used_model, tokens, est_usd = await asyncio.to_thread(_call_with_secondary)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
