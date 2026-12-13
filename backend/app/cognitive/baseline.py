@@ -174,6 +174,20 @@ def classify_cognitive_triage(
     return TriageLevel.GREEN
 
 
+def format_non_diagnostic_status(
+    triage: TriageLevel,
+    z_composite: float = 0.0,
+    acute_cliff: bool = False,
+    multi_session_drift: bool = False,
+) -> str:
+    """Calibrated 3-tier non-diagnostic baseline-drift status labels (NEVER diagnoses dementia)."""
+    if triage == TriageLevel.RED or acute_cliff or multi_session_drift:
+        return "Longitudinal Speech Drift Notice — Recommend Routine Clinical Checkup (Not a Medical Diagnosis)"
+    if triage == TriageLevel.AMBER or z_composite >= 1.0:
+        return "Elevated Pause Ratio Detected — Possible Fatigue (Non-Diagnostic)"
+    return "Speech Cadence Stable (Within Personal Baseline)"
+
+
 def compute_slow_drift_slope(assessments: Sequence[CognitiveAssessment]) -> float:
     if len(assessments) < 2:
         return 0.0

@@ -89,10 +89,11 @@ export function KathaPulsePanel() {
         <button
           onClick={triggerStageCliff}
           disabled={busy}
-          className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3.5 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+          data-testid="simulate-14day-drift-btn"
+          className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/20 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          Run Month 6 Acute Cliff Demo
+          Simulate 14-Day Speech Drift
         </button>
         <a
           href={mediaUrl("/api/kathapulse/brief.pdf")}
@@ -117,7 +118,7 @@ export function KathaPulsePanel() {
 
       {lastResult?.assessment && (
         <div className="rounded-xl border border-violet-500/40 bg-slate-900/80 p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 font-bold text-white">
               <Brain className="h-4 w-4 text-violet-400" />
               Latest Assessment: {lastResult.assessment.title}
@@ -126,12 +127,30 @@ export function KathaPulsePanel() {
               className={`rounded-md px-2 py-0.5 font-bold ${
                 lastResult.assessment.triage === "RED"
                   ? "bg-rose-500 text-white"
+                  : lastResult.assessment.triage === "AMBER"
+                  ? "bg-amber-500 text-slate-950"
                   : "bg-emerald-500 text-slate-950"
               }`}
             >
               Z = {Number(lastResult.assessment.z_composite).toFixed(2)}σ ({lastResult.assessment.triage})
             </span>
           </div>
+          {lastResult.assessment.clinical_status_label && (
+            <div
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                lastResult.assessment.triage === "RED"
+                  ? "border-rose-500/40 bg-rose-950/35 text-rose-200"
+                  : lastResult.assessment.triage === "AMBER"
+                  ? "border-amber-500/40 bg-amber-950/35 text-amber-200"
+                  : "border-emerald-500/40 bg-emerald-950/35 text-emerald-200"
+              }`}
+            >
+              {lastResult.assessment.clinical_status_label}
+              {lastResult.assessment.metrics?.words_per_minute
+                ? ` · ${lastResult.assessment.metrics.words_per_minute} WPM`
+                : ""}
+            </div>
+          )}
           {lastResult.assessment.contradictions?.map((c: any, idx: number) => (
             <div key={idx} className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2 text-rose-200">
               <strong>Graph Contradiction:</strong> {c.detail}

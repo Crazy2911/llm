@@ -1,12 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dumbbell, Film, Heart, Loader2, Mic, Moon, Play, Sparkles, Volume2, X } from "lucide-react";
 import { apiPost, mediaUrl } from "@/lib/api";
+import { hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { useEventStream } from "@/lib/useEventStream";
-import { speakBrowserText } from "@/lib/tts";
+import { attachGlobalVoiceNavGuards, speakBrowserText, stopAllVoice } from "@/lib/tts";
 import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
 
 const VisionGuardPanel = dynamic(() => import("@/components/agents/VisionGuardPanel"), {
@@ -29,7 +30,20 @@ export function AaravKiosk() {
   );
   const recRef = useRef<any>(null);
 
+  useEffect(() => {
+    hydrateTokenFromQuery().catch(() => {});
+    const detach = attachGlobalVoiceNavGuards();
+    return () => {
+      detach();
+      stopAllVoice();
+      try {
+        recRef.current?.stop();
+      } catch {}
+    };
+  }, []);
+
   const launchMovie = async (book: any) => {
+    stopAllVoice();
     setKidsFitOpen(false);
     let target = book;
     if (!book.movie_url) {

@@ -143,6 +143,43 @@ export function CareOpsKitchenPanel() {
 
         {mealPlan && (
           <div className="space-y-3 text-xs">
+            {/* Prominent Blocked Allergen Callout when peanut/allergen detected */}
+            {(mealPlan.allergen_alert || (mealPlan.allergen_removed && mealPlan.allergen_removed.length > 0)) && (
+              <div
+                data-testid="careops-allergen-callout"
+                className="rounded-xl border-2 border-rose-500/70 bg-rose-950/55 px-3.5 py-2.5 text-xs font-extrabold text-rose-100 shadow"
+              >
+                {mealPlan.allergen_alert ||
+                  `⚠️ Blocked Allergen Detected: ${mealPlan.allergen_removed.join(", ")} (Excluded for Aarav)`}
+              </div>
+            )}
+
+            {/* Detected Ingredients Chip List */}
+            {(mealPlan.detected_ingredients || []).length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Detected Ingredients ({mealPlan.detected_ingredients.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {mealPlan.detected_ingredients.map((ing: string, idx: number) => {
+                    const isBlocked = (mealPlan.allergen_removed || []).includes(ing);
+                    return (
+                      <span
+                        key={`${ing}-${idx}`}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          isBlocked
+                            ? "border border-rose-500/50 bg-rose-500/20 text-rose-200 line-through"
+                            : "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                        }`}
+                      >
+                        {ing}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/20 p-3">
               <div className="text-[11px] font-semibold uppercase text-cyan-300">1 Shared Family Base Meal</div>
               <div className="mt-0.5 text-sm font-bold text-white">{mealPlan.shared_base_meal}</div>

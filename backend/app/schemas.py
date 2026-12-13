@@ -52,6 +52,7 @@ class SpeechMetrics(BaseModel):
     speaking_duration_sec: float
     total_duration_sec: float
     word_count: int
+    words_per_minute: float = 0.0
 
 
 class CognitiveAssessment(BaseModel):
@@ -68,6 +69,7 @@ class CognitiveAssessment(BaseModel):
     contradictions: list[dict[str, Any]] = Field(default_factory=list)
     verbatim_repeats: list[dict[str, Any]] = Field(default_factory=list)
     triage: TriageLevel = TriageLevel.GREEN
+    clinical_status_label: str = "Speech Cadence Stable (Within Personal Baseline)"
     disclaimer: str = (
         "Non-Diagnostic Longitudinal Screening Support — Share with Qualified Physician."
     )
@@ -115,6 +117,7 @@ class RedactionResult(BaseModel):
     token_map: dict[str, str]
     before_image_b64: Optional[str] = None
     after_image_b64: Optional[str] = None
+    pii_status: str = ""
 
 
 class DischargeAuditResult(BaseModel):

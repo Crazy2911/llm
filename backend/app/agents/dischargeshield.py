@@ -30,41 +30,104 @@ class DischargeShieldAgent(BaseAgent):
 
     def _parse_medications_deterministic(self, text: str) -> list[MedicationItem]:
         meds: list[MedicationItem] = []
-        seen_brands: set[str] = set()
+        seen_keys: set[tuple[str, str]] = set()
         lines = [l.strip() for l in text.splitlines() if l.strip()]
 
         for line in lines:
             low = line.lower()
             for brand_key, info in BRAND_LOOKUP.items():
-                if re.search(rf"\b{re.escape(brand_key)}\b", low):
-                    if brand_key in seen_brands:
-                        continue
-                    seen_brands.add(brand_key)
-                    dose_match = re.search(r"\b(\d+\s?(?:mg|mcg|g))\b", line, re.I)
-                    dosage = dose_match.group(1) if dose_match else info["typical_mg"]
-                    freq = "Twice daily" if "twice" in low or "bd" in low else "Once daily"
-                    timing = "Morning"
-                    if "before breakfast" in low:
-                        timing = "Before breakfast"
-                    elif "after breakfast" in low and "dinner" in low:
-                        timing = "After breakfast & dinner"
-                    elif "after breakfast" in low:
-                        timing = "Morning after breakfast"
-                    elif "after lunch" in low:
-                        timing = "After lunch"
-                    elif "bedtime" in low or "night" in low:
-                        timing = "Bedtime (Night)"
-                    meds.append(
-                        MedicationItem(
-                            brand_name=f"{brand_key.title()} {dosage}",
-                            generic_salt=info["generic_salt"],
-                            dosage_mg=dosage,
-                            frequency=freq,
-                            timing=timing,
-                            source="discharge",
-                        )
+                m = re.search(rf"\b{re.escape(brand_key)}\b", low)
+                if not m:
+                    continue
+                # Extract dosage strictly from the local window after this brand on the SAME line
+                # so adjacent medications never bleed dosages (e.g. Glycomet stays 500mg, not 40mg)
+                after_window = line[m.end() : m.end() + 26]
+                dose_match = re.search(r"\b(\d+(?:\.\d+)?\s?(?:mg|mcg|g))\b", after_window, re.I)
+                dosage = re.sub(r"\s+", "", dose_match.group(1)) if dose_match else info["typical_mg"]
+                # Guard obvious wrong-drug bleed (e.g. Metformin/Glycomet is >= 250mg, not 40mg)
+                if info["generic_salt"].lower() == "metformin" and dosage.lower() in ("40mg", "20mg", "10mg", "75mg"):
+                    dosage = info["typical_mg"]
+
+                dedup_key = (brand_key.lower(), info["generic_salt"].lower())
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+
+                freq = "Twice daily" if ("twice" in low or re.search(r"\bbd\b|\b1-0-1\b", low)) else "Once daily"
+                timing = "Morning"
+                if "before breakfast" in low:
+                    timing = "Before breakfast"
+                elif "after breakfast" in low and "dinner" in low:
+                    timing = "After breakfast & dinner"
+                elif "after breakfast" in low:
+                    timing = "Morning after breakfast"
+                elif "after lunch" in low or "afternoon" in low:
+                    timing = "After lunch"
+                elif "bedtime" in low or "night" in low or "dinner" in low or re.search(r"\b0-0-1\b|\bhs\b", low):
+                    timing = "Bedtime (Night)"
+                meds.append(
+                    MedicationItem(
+                        brand_name=f"{brand_key.title()} {dosage}",
+                        generic_salt=info["generic_salt"],
+                        dosage_mg=dosage,
+                        frequency=freq,
+                        timing=timing,
+                        source="discharge",
                     )
+                )
         return meds
+
+    def _normalize_medications(self, meds: list[MedicationItem]) -> list[MedicationItem]:
+        """Deduplicate medications by (generic_salt, brand_root) keeping the cleanest dosage."""
+        by_key: dict[tuple[str, str], MedicationItem] = {}
+        for m in meds:
+            brand_root = re.sub(r"[^a-z0-9]+", "", m.brand_name.lower().split()[0]) if m.brand_name.strip() else ""
+            if not brand_root:
+                continue
+            salt = m.generic_salt.strip()
+            # Resolve canonical Indian brand->salt mapping if LLM returned brand as salt
+            if brand_root in BRAND_LOOKUP:
+                info = BRAND_LOOKUP[brand_root]
+                salt = info["generic_salt"]
+                if not re.search(r"\d+\s?(?:mg|mcg|g)", m.dosage_mg, re.I):
+                    m.dosage_mg = info["typical_mg"]
+                if salt.lower() == "metformin" and m.dosage_mg.lower().replace(" ", "") in ("40mg", "20mg", "10mg", "75mg"):
+                    m.dosage_mg = info["typical_mg"]
+                m.brand_name = f"{brand_root.title()} {m.dosage_mg.replace(' ', '')}"
+                m.generic_salt = salt
+            key = (salt.lower(), brand_root)
+            if key not in by_key:
+                by_key[key] = m
+        return list(by_key.values())
+
+    def _clinical_duplicate_warning(self, generic_salt: str, brands: list[str]) -> str:
+        salt_low = generic_salt.strip().lower()
+        pair_str = " + ".join(brands)
+        if salt_low == "telmisartan":
+            return (
+                f"HOLD duplicate Telmisartan brand immediately ({pair_str}). "
+                "Doubling an ARB blood-pressure medication risks severe hypotension (dizziness/fainting), "
+                "hyperkalemia (high potassium), and worsening kidney function (eGFR 52)."
+            )
+        if salt_low == "furosemide":
+            return (
+                f"HOLD duplicate Furosemide brand immediately ({pair_str}). "
+                "Double loop-diuretic dose risks severe dehydration, hypokalemia, and postural fall."
+            )
+        if salt_low == "metformin":
+            return (
+                f"HOLD duplicate Metformin brand immediately ({pair_str}). "
+                "Excess Metformin dosing increases GI distress and lactic acidosis risk in seniors with eGFR 52."
+            )
+        if salt_low == "aspirin":
+            return (
+                f"HOLD duplicate Aspirin brand immediately ({pair_str}). "
+                "Double antiplatelet dose increases gastrointestinal bleeding risk."
+            )
+        return (
+            f"HOLD duplicate {generic_salt} brand immediately ({pair_str}). "
+            f"Verify single daily {generic_salt} brand with prescribing cardiologist before taking."
+        )
 
     async def audit_discharge(
         self,
@@ -184,6 +247,9 @@ class DischargeShieldAgent(BaseAgent):
                     existing_brands.add(pm.brand_name.lower())
             vision_note += f" + Pill-Strip Vision [{pill_tool}]"
 
+        # Normalize & deduplicate extracted medications cleanly before duplicate-salt checks
+        extracted = self._normalize_medications(extracted)
+
         await self.emit(
             tool_used=f"{ocr_tool}{ner_note}{vision_note}",
             detail=f"Extracted {len(extracted)} medications from redacted summary & pill-strip ({', '.join(m.brand_name for m in extracted)}).",
@@ -193,7 +259,11 @@ class DischargeShieldAgent(BaseAgent):
         )
 
         # 4. Deterministic Checks against Living Family Knowledge Graph + openFDA
-        existing_home_meds = self.kg.get_medications("grandparent_savitri")
+        #    Emit STRICTLY 1 clean alert card per duplicate generic salt (never N^2 all-pairs cards!)
+        existing_home_meds = [
+            m for m in self.kg.get_medications("grandparent_savitri")
+            if str(m.get("source", "home")).lower() == "home"
+        ]
         conditions = self.kg.get_conditions("grandparent_savitri")
         cond_labels = {c.get("label", "").lower() for c in conditions}
 
@@ -202,6 +272,20 @@ class DischargeShieldAgent(BaseAgent):
         flashed_nodes = ["grandparent_savitri"]
 
         all_salts: set[str] = {m.get("generic_salt", "") for m in existing_home_meds}
+        # Group brands by canonical generic salt across home + discharge
+        salt_brands: dict[str, dict[str, Any]] = {}
+        for home in existing_home_meds:
+            s_raw = str(home.get("generic_salt", "")).strip()
+            b_raw = str(home.get("brand_name", "")).strip()
+            if not s_raw or not b_raw:
+                continue
+            s_key = s_raw.lower()
+            entry = salt_brands.setdefault(s_key, {"salt": s_raw, "home": [], "discharge": [], "nodes": []})
+            b_root = b_raw.lower().split()[0]
+            if b_root not in {x.lower().split()[0] for x in entry["home"]}:
+                entry["home"].append(b_raw)
+                entry["nodes"].append(home["id"])
+
         for med in extracted:
             all_salts.add(med.generic_salt)
             med_node_id = f"med_discharge_{re.sub(r'[^a-z0-9]+', '_', med.brand_name.lower()).strip('_')}"
@@ -219,45 +303,60 @@ class DischargeShieldAgent(BaseAgent):
             self.kg.add_edge("grandparent_savitri", med_node_id, "TAKES", source_type="discharge")
             flashed_nodes.append(med_node_id)
 
-            # Check Silent Brand-Name Salt Duplication against existing home medications
-            for home in existing_home_meds:
-                home_salt = str(home.get("generic_salt", "")).strip().lower()
-                home_brand = str(home.get("brand_name", "")).strip().lower()
-                if home_salt and home_salt == med.generic_salt.strip().lower():
-                    # Different brand name carrying the exact same generic salt!
-                    if home_brand.split()[0] != med.brand_name.strip().lower().split()[0]:
-                        fda_info, fda_tool = await lookup_drug_label(med.generic_salt)
-                        dup = {
-                            "generic_salt": med.generic_salt,
-                            "home_brand": home.get("brand_name"),
-                            "discharge_brand": med.brand_name,
-                            "severity": "RED",
-                            "openfda_warning": fda_info.get("boxed_warning") or fda_info.get("warnings"),
-                            "openfda_source": fda_tool,
-                            "action": (
-                                f"HOLD {med.brand_name} OR {home.get('brand_name')} immediately — BOTH contain "
-                                f"{med.generic_salt} 40mg. Double loop-diuretic dose risks severe dehydration, "
-                                f"hypokalemia, and postural fall in 72-year-old patient (eGFR 52)."
-                            ),
-                        }
-                        duplicate_salts.append(dup)
-                        self.kg.add_edge(
-                            home["id"],
-                            med_node_id,
-                            "SAME_SALT_AS",
-                            salt=med.generic_salt,
-                            detail=dup["action"],
-                        )
-                        flashed_nodes.append(home["id"])
-                        await self.emit(
-                            tool_used=fda_tool,
-                            detail=f"DUPLICATE SALT DETECTED: {home.get('brand_name')} + {med.brand_name} = DOUBLE {med.generic_salt.upper()} (80mg/day)!",
-                            severity=Severity.RED,
-                            status="alert",
-                            node_ids=[home["id"], med_node_id, "grandparent_savitri"],
-                            domino_id=domino_id,
-                            metadata=dup,
-                        )
+            s_key = med.generic_salt.strip().lower()
+            entry = salt_brands.setdefault(s_key, {"salt": med.generic_salt, "home": [], "discharge": [], "nodes": []})
+            b_root = med.brand_name.strip().lower().split()[0]
+            if b_root not in {x.lower().split()[0] for x in entry["discharge"]}:
+                entry["discharge"].append(med.brand_name)
+                entry["nodes"].append(med_node_id)
+
+        # Emit strictly 1 alert card per generic salt that has >= 2 distinct brand roots
+        for s_key, info in salt_brands.items():
+            distinct_roots: dict[str, str] = {}
+            for b in info["home"] + info["discharge"]:
+                r = b.lower().split()[0]
+                if r not in distinct_roots:
+                    distinct_roots[r] = b
+            if len(distinct_roots) < 2:
+                continue
+
+            salt_name = info["salt"]
+            all_brand_names = list(distinct_roots.values())
+            home_brand = info["home"][0] if info["home"] else all_brand_names[0]
+            discharge_brand = next(
+                (b for b in info["discharge"] if b.lower().split()[0] != home_brand.lower().split()[0]),
+                all_brand_names[1],
+            )
+            fda_info, fda_tool = await lookup_drug_label(salt_name)
+            action_text = self._clinical_duplicate_warning(salt_name, [home_brand, discharge_brand])
+            dup = {
+                "generic_salt": salt_name,
+                "home_brand": home_brand,
+                "discharge_brand": discharge_brand,
+                "severity": "RED",
+                "openfda_warning": fda_info.get("boxed_warning") or fda_info.get("warnings"),
+                "openfda_source": fda_tool,
+                "action": action_text,
+            }
+            duplicate_salts.append(dup)
+            if len(info["nodes"]) >= 2:
+                self.kg.add_edge(
+                    info["nodes"][0],
+                    info["nodes"][-1],
+                    "SAME_SALT_AS",
+                    salt=salt_name,
+                    detail=action_text,
+                )
+            flashed_nodes.extend(info["nodes"])
+            await self.emit(
+                tool_used=fda_tool,
+                detail=f"DUPLICATE SALT DETECTED: {home_brand} + {discharge_brand} = DOUBLE {salt_name.upper()}!",
+                severity=Severity.RED,
+                status="alert",
+                node_ids=list(dict.fromkeys([*info["nodes"], "grandparent_savitri"])),
+                domino_id=domino_id,
+                metadata=dup,
+            )
 
         # Check Drug-Drug & Drug-Condition Interactions
         salts_lower = {s.lower(): s for s in all_salts if s}
@@ -285,24 +384,80 @@ class DischargeShieldAgent(BaseAgent):
 
         self.kg.save_local()
 
-        # 5. Build Vernacular Morning / Afternoon / Night Recovery Schedule (excluding duplicate!)
-        dup_brands = {d["discharge_brand"] for d in duplicate_salts}
-        safe_meds = [m for m in extracted if m.brand_name not in dup_brands]
+        # 5. Build Safe Vernacular Recovery Schedule STRICTLY from deduplicated extracted meds
+        #    (never hallucinate un-prescribed drugs, never duplicate Ecosprin across slots, warn for ALL duplicate salts!)
+        dup_discharge_brands = {d["discharge_brand"].lower().split()[0] for d in duplicate_salts}
+        safe_meds = [m for m in extracted if m.brand_name.lower().split()[0] not in dup_discharge_brands]
+
+        morning_list: list[str] = []
+        afternoon_list: list[str] = []
+        night_list: list[str] = []
+        for m in safe_meds:
+            tl = m.timing.lower()
+            if "lunch" in tl or "afternoon" in tl:
+                if m.brand_name not in afternoon_list:
+                    afternoon_list.append(m.brand_name)
+            elif "night" in tl or "bedtime" in tl:
+                if m.brand_name not in night_list:
+                    night_list.append(m.brand_name)
+            elif "breakfast" in tl and "dinner" in tl:
+                if m.brand_name not in morning_list:
+                    morning_list.append(m.brand_name)
+                if m.brand_name not in night_list:
+                    night_list.append(m.brand_name)
+            else:
+                if m.brand_name not in morning_list:
+                    morning_list.append(m.brand_name)
+
+        hold_warnings = [
+            f"DO NOT take both {d['home_brand']} and {d['discharge_brand']} (duplicate {d['generic_salt']})"
+            for d in duplicate_salts
+        ]
+        hold_suffix = (" " + "; ".join(hold_warnings) + ".") if hold_warnings else ""
+
+        morn_en = (
+            f"Take {', '.join(morning_list)} as scheduled.{hold_suffix}"
+            if morning_list
+            else f"Review morning medications with physician.{hold_suffix}"
+        )
+        aft_en = (
+            f"Take {', '.join(afternoon_list)} after lunch + drink 1 glass oral hydration water."
+            if afternoon_list
+            else "No afternoon tablet prescribed — drink 1 glass oral hydration water after lunch."
+        )
+        night_en = (
+            f"Take {', '.join(night_list)} after dinner / at bedtime."
+            if night_list
+            else "No bedtime tablet listed on this prescription — confirm night doses with doctor."
+        )
+
+        morn_str = ", ".join(morning_list) or "morning dose"
+        aft_str = ", ".join(afternoon_list) or "water & rest"
+        night_str = ", ".join(night_list) or "evening rest"
+        hold_hi = (
+            " " + " ".join(f"{d['home_brand']} और {d['discharge_brand']} दोनों एक साथ न लें!" for d in duplicate_salts)
+            if duplicate_salts else ""
+        )
+        hold_te = (
+            " " + " ".join(f"{d['home_brand']} మరియు {d['discharge_brand']} రెండూ ఒకేసారి వేసుకోవద్దు!" for d in duplicate_salts)
+            if duplicate_salts else ""
+        )
+
         schedule = {
             "en-IN": [
-                {"slot": "Morning", "instruction": f"Take {', '.join(m.brand_name for m in safe_meds if 'Morning' in m.timing or 'breakfast' in m.timing.lower()) or 'Telma 40mg, Pan 40mg'}. DO NOT take both Lasix and Frusenex."},
-                {"slot": "Afternoon", "instruction": "Take Ecosprin 75mg after lunch + drink 1 glass oral hydration water."},
-                {"slot": "Night", "instruction": "Take Glycomet 500mg after dinner & Atorva 10mg at bedtime."},
+                {"slot": "Morning", "instruction": morn_en},
+                {"slot": "Afternoon", "instruction": aft_en},
+                {"slot": "Night", "instruction": night_en},
             ],
             "te-IN": [
-                {"slot": "ఉదయం (Morning)", "instruction": "అల్పాహారం ముందు Pan 40mg, తర్వాత Telma 40mg వేసుకోండి. Lasix మరియు Frusenex రెండూ ఒకేసారి వేసుకోవద్దు!"},
-                {"slot": "మధ్యాహ్నం (Afternoon)", "instruction": "భోజనం తర్వాత Ecosprin 75mg వేసుకొని మంచి నీరు త్రాగండి."},
-                {"slot": "రాత్రి (Night)", "instruction": "రాత్రి భోజనం తర్వాత Glycomet 500mg, పడుకునే ముందు Atorva 10mg వేసుకోండి."},
+                {"slot": "ఉదయం (Morning)", "instruction": f"ఉదయం {morn_str} వేసుకోండి.{hold_te}"},
+                {"slot": "మధ్యాహ్నం (Afternoon)", "instruction": f"భోజనం తర్వాత {aft_str} మరియు మంచి నీరు త్రాగండి."},
+                {"slot": "రాత్రి (Night)", "instruction": f"రాత్రి భోజనం తర్వాత {night_str} వేసుకోండి."},
             ],
             "hi-IN": [
-                {"slot": "सुबह (Morning)", "instruction": "नाश्ते से पहले Pan 40mg और बाद में Telma 40mg लें। Lasix और Frusenex दोनों एक साथ न लें!"},
-                {"slot": "दोपहर (Afternoon)", "instruction": "दोपहर के खाने के बाद Ecosprin 75mg लें और पानी पिएँ।"},
-                {"slot": "रात (Night)", "instruction": "रात के खाने के बाद Glycomet 500mg और सोने से पहले Atorva 10mg लें।"},
+                {"slot": "सुबह (Morning)", "instruction": f"सुबह {morn_str} लें।{hold_hi}"},
+                {"slot": "दोपहर (Afternoon)", "instruction": f"दोपहर के खाने के बाद {aft_str} और पानी पिएँ।"},
+                {"slot": "रात (Night)", "instruction": f"रात के खाने के बाद {night_str} लें।"},
             ],
         }
         # Inject directly into KathaPulse / Amma's Phone reminders
@@ -311,9 +466,12 @@ class DischargeShieldAgent(BaseAgent):
         ]
 
         triage = TriageLevel.RED if duplicate_salts else (TriageLevel.AMBER if interactions else TriageLevel.GREEN)
+        dup_desc = "; ".join(
+            f"{d['generic_salt']} ({d['home_brand']} + {d['discharge_brand']})" for d in duplicate_salts
+        )
         summary = (
-            f"CRITICAL: Caught silent brand-name duplicate Furosemide ({duplicate_salts[0]['home_brand']} + "
-            f"{duplicate_salts[0]['discharge_brand']}) and {len(interactions)} clinical interaction watch-items."
+            f"CRITICAL: Caught {len(duplicate_salts)} silent brand-name salt duplication(s): {dup_desc}, "
+            f"plus {len(interactions)} clinical interaction watch-item(s)."
             if duplicate_salts
             else f"Audited {len(extracted)} discharge medications with {len(interactions)} advisory checks."
         )
@@ -322,10 +480,10 @@ class DischargeShieldAgent(BaseAgent):
             await register_alert(
                 agent_name=self.name,
                 severity=TriageLevel.RED,
-                title="SILENT DUPLICATE SALT: Lasix 40mg + Frusenex 40mg (Double Furosemide)",
-                detail=duplicate_salts[0]["action"],
+                title=f"SILENT DUPLICATE SALT: {dup_desc}",
+                detail=" ".join(d["action"] for d in duplicate_salts),
                 risk=0.88,
-                node_ids=flashed_nodes,
+                node_ids=list(dict.fromkeys(flashed_nodes)),
                 domino_id=domino_id,
                 dispatch_sns=True,
             )

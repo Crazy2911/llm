@@ -164,6 +164,8 @@ const DEFAULT_AMMA: AmmaPhoneState = {
   reminders: [],
 };
 
+let _refreshInFlight: Promise<void> | null = null;
+
 export const useKutumbStore = create<KutumbStore>((set, get) => ({
   persona: "engineer",
   xrayMode: false,
@@ -226,39 +228,49 @@ export const useKutumbStore = create<KutumbStore>((set, get) => ({
   },
 
   refreshAll: async () => {
-    try {
-      const [graph, family, alertsRes, booksRes, kathaRes] = await Promise.all([
-        apiGet<GraphData>("/api/graph"),
-        apiGet<Record<string, any>>("/api/family"),
-        apiGet<{ alerts: Array<Record<string, any>> }>("/api/alerts"),
-        apiGet<{ storybooks: Array<Record<string, any>> }>("/api/kathapulse/storybooks"),
-        apiGet<any>("/api/kathapulse/history"),
-      ]);
-      const maxMonth = Math.max(
-        5,
-        ...(kathaRes.assessments || []).map((a: any) => Number(a.month || 5))
-      );
-      set({
-        graph,
-        familyOverview: family,
-        triage: family.triage || DEFAULT_TRIAGE,
-        ammaPhone: family.amma_phone || DEFAULT_AMMA,
-        alerts: alertsRes.alerts || [],
-        storybooks: booksRes.storybooks || [],
-        kathaHistory: kathaRes,
-        selectedMonth: Math.max(get().selectedMonth, maxMonth > 5 ? 6 : 5),
-      });
-      if (!get().ragEval) {
-        apiGet<RagEvalSummary>("/api/eval/rag")
-          .then((ev) => set({ ragEval: ev }))
-          .catch(() => {});
-      }
-      if (!get().modelHealth) {
-        get().refreshModelHealth();
-      }
-    } catch (err) {
-      console.error("refreshAll failed:", err);
+    // Deduplicate concurrent refreshAll calls so /storybooks & /history never flood
+    if (_refreshInFlight) {
+      return _refreshInFlight;
     }
+    const task = (async () => {
+      try {
+        const [graph, family, alertsRes, booksRes, kathaRes] = await Promise.all([
+          apiGet<GraphData>("/api/graph"),
+          apiGet<Record<string, any>>("/api/family"),
+          apiGet<{ alerts: Array<Record<string, any>> }>("/api/alerts"),
+          apiGet<{ storybooks: Array<Record<string, any>> }>("/api/kathapulse/storybooks"),
+          apiGet<any>("/api/kathapulse/history"),
+        ]);
+        const maxMonth = Math.max(
+          5,
+          ...(kathaRes.assessments || []).map((a: any) => Number(a.month || 5))
+        );
+        set({
+          graph,
+          familyOverview: family,
+          triage: family.triage || DEFAULT_TRIAGE,
+          ammaPhone: family.amma_phone || DEFAULT_AMMA,
+          alerts: alertsRes.alerts || [],
+          storybooks: booksRes.storybooks || [],
+          kathaHistory: kathaRes,
+          selectedMonth: Math.max(get().selectedMonth, maxMonth > 5 ? 6 : 5),
+        });
+        if (!get().ragEval) {
+          apiGet<RagEvalSummary>("/api/eval/rag")
+            .then((ev) => set({ ragEval: ev }))
+            .catch(() => {});
+        }
+        if (!get().modelHealth) {
+          get().refreshModelHealth();
+        }
+      } catch (err) {
+        console.error("refreshAll failed:", err);
+      } finally {
+        _refreshInFlight = null;
+      }
+    })();
+    _refreshInFlight = task;
+    return task;
   },
 
   triggerDomino: async (num) => {

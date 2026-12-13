@@ -9,8 +9,21 @@ from scipy.fft import rfft, rfftfreq
 
 
 def _load_wav_mono(audio_bytes: bytes) -> tuple[np.ndarray, int]:
-    """Read PCM WAV bytes into float32 mono waveform in [-1, 1]."""
-    with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+    """Decode any browser audio (WebM/Opus/MP3/OGG/WAV) via FFmpeg to 16 kHz mono WAV float32 in [-1, 1]."""
+    from app.clients.cloudflare_ai import decode_audio_to_wav_16k_mono
+
+    wav_bytes = audio_bytes
+    if not audio_bytes[:4] == b"RIFF":
+        decoded = decode_audio_to_wav_16k_mono(audio_bytes, "mic.webm")
+        if decoded:
+            wav_bytes = decoded
+    else:
+        # Still normalize stereo/unusual sample-rate WAV cleanly when ffmpeg exists
+        decoded = decode_audio_to_wav_16k_mono(audio_bytes, "mic.wav")
+        if decoded:
+            wav_bytes = decoded
+
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         sr = wf.getframerate()
         n_channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
@@ -139,13 +152,13 @@ def score_acoustic_spoof(
         prob = float(np.clip(cnn_hook(audio_bytes), 0.0, 100.0))
         return round(prob, 1), features
 
-    # Heuristic logistic scoring calibrated on synthetic vocoder vs natural speech cues:
-    # - Synthetic clones exhibit elevated HF vocoder buzz, overly steady pitch jitter, or flat harmonic floor.
-    hf_score = np.clip((features["hf_artifact_ratio"] - 0.06) / 0.14, 0.0, 1.0)
-    jitter_score = np.clip((1.6 - features["pitch_jitter_pct"]) / 1.4, 0.0, 1.0)
-    flat_score = np.clip((features["spectral_flatness"] - 0.08) / 0.25, 0.0, 1.0)
-    delta_score = np.clip((0.55 - features["mfcc_delta_variance"]) / 0.50, 0.0, 1.0)
+    # Recalibrated logistic scoring so natural live human microphone speech scores Low (<25%),
+    # while synthetic neural/buzz vocoders (high HF buzz + ultra-low pitch jitter + flat floor) score >75%.
+    hf_score = np.clip((features["hf_artifact_ratio"] - 0.14) / 0.22, 0.0, 1.0)
+    jitter_score = np.clip((0.95 - features["pitch_jitter_pct"]) / 0.85, 0.0, 1.0)
+    flat_score = np.clip((features["spectral_flatness"] - 0.16) / 0.28, 0.0, 1.0)
+    delta_score = np.clip((0.35 - features["mfcc_delta_variance"]) / 0.30, 0.0, 1.0)
 
-    logit = -1.6 + 2.4 * hf_score + 1.9 * jitter_score + 1.5 * flat_score + 1.2 * delta_score
+    logit = -2.35 + 2.7 * hf_score + 2.2 * jitter_score + 1.8 * flat_score + 1.3 * delta_score
     prob = float(100.0 / (1.0 + np.exp(-logit)))
     return round(prob, 1), features

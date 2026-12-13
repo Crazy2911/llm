@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import io
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
-from app.config import MEDIA_CACHE_DIR, STATE_DIR
+from app.config import ASSETS_DIR, MEDIA_CACHE_DIR, STORY_THEMES_DIR
+from app.providers.local.watercolor_themes import load_theme_watercolor_bytes, select_watercolor_theme
 
 CinemaMode = Literal["hybrid", "multi_clip"]
 
@@ -23,107 +23,34 @@ VIDEO_H = 480
 VIDEO_FPS = 25
 XFADE_SEC = 0.8
 
+SHOWCASE_MP4_THEMES: list[tuple[str, tuple[str, ...]]] = [
+    ("mango_pickle.mp4", ("mango", "pickle", "avakai", "monsoon", "courtyard")),
+    ("krishna_river.mp4", ("krishna", "river", "boat", "ferry", "water", "bridge")),
+    ("diwali_lamps.mp4", ("diwali", "lamp", "diya", "lantern", "festival", "deepavali")),
+]
 
-def _render_watercolor_scene_png(
-    title: str,
-    caption: str,
-    scene_index: int,
-    width: int = VIDEO_W,
-    height: int = VIDEO_H,
-) -> bytes:
-    """
-    Generate a rich warm watercolor-style 854x480 PNG storybook keyframe via Pillow
-    (used both as Stability AI fallback and as deterministic Ken Burns scenes).
-    """
-    txt_low = f"{title} {caption}".lower()
-    if any(k in txt_low for k in ("river", "boat", "krishna", "water", "ferry", "bridge")):
-        theme = "river"
-    elif any(k in txt_low for k in ("mango", "pickle", "monsoon", "rain", "tree", "courtyard")):
-        theme = "mango"
-    else:
-        theme = "lamps"
 
-    img = Image.new("RGB", (width, height))
-    px = img.load()
+def desired_scene_count(duration_sec: float) -> int:
+    """3 scenes for <20s, 4-5 for 20-60s, 6 max for >60s."""
+    if duration_sec < 20.0:
+        return 3
+    if duration_sec <= 40.0:
+        return 4
+    if duration_sec <= 60.0:
+        return 5
+    return 6
 
-    palettes = {
-        "river": ((22, 54, 92), (82, 148, 198), (247, 208, 128)),
-        "mango": ((42, 86, 62), (124, 178, 118), (245, 194, 92)),
-        "lamps": ((34, 38, 78), (98, 72, 128), (248, 188, 92)),
-    }
-    top_c, mid_c, warm_c = palettes[theme]
 
-    # Soft painterly vertical sky gradient
-    for y in range(height):
-        t = y / float(height - 1)
-        if t < 0.65:
-            u = t / 0.65
-            r = int(top_c[0] * (1 - u) + mid_c[0] * u)
-            g = int(top_c[1] * (1 - u) + mid_c[1] * u)
-            b = int(top_c[2] * (1 - u) + mid_c[2] * u)
-        else:
-            u = (t - 0.65) / 0.35
-            r = int(mid_c[0] * (1 - u) + warm_c[0] * 0.45 * u)
-            g = int(mid_c[1] * (1 - u) + warm_c[1] * 0.45 * u)
-            b = int(mid_c[2] * (1 - u) + warm_c[2] * 0.45 * u)
-        for x in range(width):
-            px[x, y] = (r, g, b)
-
-    draw = ImageDraw.Draw(img, "RGBA")
-    shift = (scene_index - 1) * 42
-
-    # Warm glowing moon / sun
-    cx, cy = 680 - shift, 105 + (scene_index % 2) * 18
-    for rad, alpha in ((78, 35), (54, 65), (36, 225)):
-        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(254, 240, 178, alpha))
-
-    # Stars / fireflies
-    rng = np.random.default_rng(100 + scene_index * 31)
-    for _ in range(28):
-        sx = int(rng.integers(24, width - 24))
-        sy = int(rng.integers(20, int(height * 0.52)))
-        sr = int(rng.integers(2, 4))
-        draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(255, 248, 220, 190))
-
-    if theme == "river":
-        draw.rectangle([0, 300, width, height], fill=(18, 86, 128, 240))
-        for ry in range(315, height, 22):
-            draw.line([(40, ry), (width - 40, ry)], fill=(154, 215, 245, 70), width=2)
-        bx = 290 + shift
-        draw.polygon([(bx, 310), (bx + 240, 310), (bx + 205, 348), (bx + 35, 348)], fill=(120, 62, 26, 255))
-        draw.line([(bx + 120, 310), (bx + 120, 185)], fill=(254, 243, 199, 255), width=5)
-        draw.polygon([(bx + 124, 190), (bx + 215, 286), (bx + 124, 294)], fill=(253, 230, 138, 235))
-        # Floating golden river lanterns
-        for lx in (160, 480, 660):
-            draw.ellipse([lx - 14, 342, lx + 14, 362], fill=(245, 158, 11, 140))
-            draw.ellipse([lx - 6, 346, lx + 6, 358], fill=(254, 249, 195, 255))
-    elif theme == "mango":
-        draw.rectangle([0, 345, width, height], fill=(56, 98, 42, 255))
-        tx = 560 - shift
-        draw.rounded_rectangle([tx, 210, tx + 44, 370], radius=10, fill=(104, 60, 24, 255))
-        draw.ellipse([tx - 95, 115, tx + 135, 295], fill=(34, 108, 56, 245))
-        for mx, my in ((tx - 45, 195), (tx + 35, 175), (tx + 70, 225), (tx - 5, 238)):
-            draw.ellipse([mx, my, mx + 22, my + 30], fill=(251, 191, 36, 255))
-        # Courtyard pickle jar
-        draw.rounded_rectangle([185 + shift, 285, 255 + shift, 365], radius=14, fill=(180, 83, 9, 255))
-        draw.rounded_rectangle([177 + shift, 274, 263 + shift, 292], radius=6, fill=(254, 243, 199, 255))
-    else:
-        draw.rectangle([0, 330, width, height], fill=(42, 46, 72, 255))
-        for lx in (210, 425, 640):
-            x0 = lx + (shift // 3)
-            draw.ellipse([x0 - 46, 255, x0 + 46, 345], fill=(245, 158, 11, 55))
-            draw.chord([x0 - 38, 295, x0 + 38, 345], start=0, end=180, fill=(180, 83, 9, 255))
-            draw.polygon([(x0, 265), (x0 + 14, 306), (x0, 318), (x0 - 14, 306)], fill=(253, 224, 71, 255))
-
-    # Warm translucent bottom storybook banner
-    draw.rounded_rectangle([26, height - 92, width - 26, height - 20], radius=16, fill=(18, 24, 38, 188))
-    font = ImageFont.load_default()
-    draw.text((44, height - 78), f"SCENE {scene_index}  •  {title[:48]}", fill=(253, 224, 71, 255), font=font)
-    draw.text((44, height - 54), caption[:96], fill=(248, 250, 252, 255), font=font)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+def _match_tier1_showcase_mp4(title: str, transcript: str) -> Optional[Path]:
+    """Tier 1: Check `backend/assets/story_themes/` for pre-rendered showcase .mp4 loops."""
+    if not STORY_THEMES_DIR.exists():
+        return None
+    hay = f"{title} {transcript}".lower()
+    for fname, kws in SHOWCASE_MP4_THEMES:
+        candidate = STORY_THEMES_DIR / fname
+        if candidate.exists() and candidate.stat().st_size > 4096 and any(k in hay for k in kws):
+            return candidate
+    return None
 
 
 def _make_gentle_lullaby_wav(duration_sec: float, out_path: Path) -> Path:
@@ -185,22 +112,77 @@ def _probe_audio_duration(audio_path: Path, fallback_sec: float = 8.0) -> float:
 
 
 def _run_ffmpeg(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(f"FFmpeg failed ({proc.returncode}): {proc.stderr[-380:]}")
 
 
-def _normalize_video_clip(src_mp4: Path, dst_mp4: Path, target_sec: Optional[float] = None) -> None:
+def _format_srt_ts(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    hrs = int(sec // 3600)
+    mins = int((sec % 3600) // 60)
+    secs = int(sec % 60)
+    ms = int(round((sec - int(sec)) * 1000))
+    if ms >= 1000:
+        secs += 1
+        ms = 0
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def _write_transcript_srt(transcript: str, total_dur: float, srt_path: Path) -> bool:
+    """Build clean, readable timed bottom subtitles synced proportionally to the transcript."""
+    cleaned = re.sub(r"\s+", " ", (transcript or "").strip())
+    if not cleaned:
+        return False
+    # Split into natural subtitle chunks (~8-11 words per line)
+    words = cleaned.split(" ")
+    chunks: list[str] = []
+    cur: list[str] = []
+    for w in words:
+        cur.append(w)
+        if len(cur) >= 9 or (len(cur) >= 5 and w.endswith((".", "!", "?", ","))):
+            chunks.append(" ".join(cur))
+            cur = []
+    if cur:
+        chunks.append(" ".join(cur))
+    if not chunks:
+        return False
+
+    total_words = max(1, len(words))
+    cursor = 0.0
+    lines: list[str] = []
+    for idx, ch in enumerate(chunks, start=1):
+        w_cnt = len(ch.split(" "))
+        seg_dur = max(1.2, (w_cnt / float(total_words)) * total_dur)
+        start = cursor
+        end = min(total_dur, cursor + seg_dur)
+        if idx == len(chunks):
+            end = max(start + 0.8, total_dur)
+        cursor = end
+        lines.append(f"{idx}\n{_format_srt_ts(start)} --> {_format_srt_ts(end)}\n{ch}\n")
+    srt_path.write_text("\n".join(lines), encoding="utf-8")
+    return True
+
+
+def _normalize_video_clip(
+    src_mp4: Path,
+    dst_mp4: Path,
+    target_sec: Optional[float] = None,
+    loop_to_fit: bool = False,
+) -> None:
     """
     FFmpeg 4.4.2 stability helper: normalizes any clip to exact 854x480, fps=25, setsar=1,
     yuv420p, and video-only stream with uniform timebase so xfade NEVER fails on mismatched SAR/tb.
     """
     vf = (
-        f"scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=decrease,"
-        f"pad={VIDEO_W}:{VIDEO_H}:(ow-iw)/2:(oh-ih)/2,"
+        f"scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,"
+        f"crop={VIDEO_W}:{VIDEO_H},"
         f"setsar=1,fps={VIDEO_FPS},format=yuv420p"
     )
-    cmd = ["ffmpeg", "-y", "-i", str(src_mp4)]
+    cmd = ["ffmpeg", "-y"]
+    if loop_to_fit:
+        cmd += ["-stream_loop", "-1"]
+    cmd += ["-i", str(src_mp4)]
     if target_sec is not None:
         cmd += ["-t", f"{target_sec:.2f}"]
     cmd += [
@@ -220,18 +202,17 @@ def _normalize_video_clip(src_mp4: Path, dst_mp4: Path, target_sec: Optional[flo
     _run_ffmpeg(cmd)
 
 
-def _render_ken_burns_segment(png_path: Path, dst_mp4: Path, duration_sec: float, scene_idx: int) -> None:
+def _render_ken_burns_segment(img_path: Path, dst_mp4: Path, duration_sec: float, scene_idx: int) -> None:
     """Render a smooth Ken Burns zoom/pan segment normalized to 854x480, 25fps, SAR=1, yuv420p."""
     frames = max(35, int(round(duration_sec * VIDEO_FPS)))
-    # Alternate gentle zoom-in and pan directions per scene
     if scene_idx % 2 == 0:
-        zp = f"zoompan=z='min(zoom+0.0012,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={VIDEO_W}x{VIDEO_H}:fps={VIDEO_FPS}"
+        zp = f"zoompan=z='min(zoom+0.0012,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={VIDEO_W}x{VIDEO_H}:fps={VIDEO_FPS}"
     else:
-        zp = f"zoompan=z='1.08':x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={VIDEO_W}x{VIDEO_H}:fps={VIDEO_FPS}"
+        zp = f"zoompan=z='1.10':x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={VIDEO_W}x{VIDEO_H}:fps={VIDEO_FPS}"
 
     vf = (
-        f"scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=decrease,"
-        f"pad={VIDEO_W}:{VIDEO_H}:(ow-iw)/2:(oh-ih)/2,"
+        f"scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,"
+        f"crop={VIDEO_W}:{VIDEO_H},"
         f"{zp},setsar=1,fps={VIDEO_FPS},format=yuv420p"
     )
     cmd = [
@@ -240,7 +221,7 @@ def _render_ken_burns_segment(png_path: Path, dst_mp4: Path, duration_sec: float
         "-loop",
         "1",
         "-i",
-        str(png_path),
+        str(img_path),
         "-t",
         f"{duration_sec:.2f}",
         "-vf",
@@ -268,13 +249,18 @@ def build_storybook_movie_sync(
     panel_pngs: Optional[list[bytes]] = None,
     mode: CinemaMode = "hybrid",
     target_duration_sec: Optional[float] = None,
+    transcript: str = "",
 ) -> dict[str, Any]:
     """
-    Build a full-length playable .mp4 bedtime movie matched to Grandma's exact recorded audio duration:
-      - Normalizes EVERY segment to 854x480, fps=25, setsar=1, format=yuv420p (FFmpeg 4.4.2 safe)
-      - Applies 0.8s xfade crossfades between scenes
-      - Muxes Grandma's real recorded audio (.webm/.wav/.mp3) or soft fallback lullaby into AAC MP4
-      - Caches under `backend/.state/media/movies/{cache_key}.mp4`
+    3-Tier Hybrid FFmpeg Storybook Video Pipeline matched 1:1 to Amma's exact recorded audio duration:
+      - Tier 1 (Seeded Showcase Themes): Pre-rendered `.mp4` loops in `backend/assets/story_themes/`
+        (`mango_pickle.mp4`, `krishna_river.mp4`, `diwali_lamps.mp4`) looped seamlessly to exact audio length.
+      - Tier 2 (Live Unseen Stories): Pre-generated FLUX.1-schnell / Stability AI scene images passed via
+        `panel_pngs` animated with FFmpeg Ken Burns `zoompan` + 0.8s `xfade` crossfades.
+      - Tier 3 (Zero-Fail Offline Fallback): Bundled high-res watercolor PNGs in `backend/assets/story_themes/`
+        (`courtyard`, `river`, `jungle`, `space`, `festival`, `night`) animated with Ken Burns `zoompan` + `xfade`.
+      - Audio Mix & Subtitles: Mixes `backend/assets/lullaby_bed.mp3` at 12% volume under Amma's voice
+        and burns clean bottom subtitles synced to the transcript.
     """
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
@@ -286,15 +272,16 @@ def build_storybook_movie_sync(
     has_real_audio = bool(audio_path and audio_path.exists())
     audio_sig = f"{audio_path.name}:{audio_path.stat().st_size}" if has_real_audio and audio_path else "lullaby"
     luma_sig = ",".join(p.name for p in (luma_clips or []) if p.exists())
+    panels_sig = str(sum(len(b) for b in (panel_pngs or []) if b))
     cache_hash = hashlib.sha256(
-        f"{story_id}|{title}|{'|'.join(captions)}|{mode}|{audio_sig}|{luma_sig}".encode()
+        f"v3|{story_id}|{title}|{transcript[:120]}|{'|'.join(captions)}|{mode}|{audio_sig}|{luma_sig}|{panels_sig}".encode()
     ).hexdigest()[:14]
     final_mp4 = movies_dir / f"movie_{story_id}_{cache_hash}.mp4"
 
     desired_dur = target_duration_sec
     if has_real_audio and audio_path:
         desired_dur = _probe_audio_duration(audio_path, fallback_sec=desired_dur or 6.0)
-    desired_dur = max(4.5, float(desired_dur or 7.5))
+    desired_dur = max(3.5, float(desired_dur or 7.5))
 
     if final_mp4.exists() and final_mp4.stat().st_size > 2048:
         return {
@@ -303,10 +290,13 @@ def build_storybook_movie_sync(
             "movie_url": f"/api/media/movies/{final_mp4.name}",
             "duration_sec": round(desired_dur, 2),
             "mode": mode,
+            "tier": "cached",
             "cached": True,
             "has_real_voice": has_real_audio,
             "luma_clips_used": len([p for p in (luma_clips or []) if p.exists()]),
         }
+
+    tier_used = "tier3_watercolor_ken_burns"
 
     with tempfile.TemporaryDirectory(prefix="kutumbos_cinema_") as tmp:
         tmp_dir = Path(tmp)
@@ -314,9 +304,17 @@ def build_storybook_movie_sync(
         segment_durs: list[float] = []
 
         valid_luma = [p for p in (luma_clips or []) if p.exists() and p.stat().st_size > 1024]
+        tier1_mp4 = _match_tier1_showcase_mp4(title, transcript) if not valid_luma else None
 
-        if mode == "multi_clip" and len(valid_luma) >= 2:
-            # Chain Luma Ray2 clips directly (normalized for FFmpeg 4.4 xfade)
+        if tier1_mp4 is not None and not (panel_pngs and len(panel_pngs) >= 3):
+            # Tier 1: Smoothly loop pre-rendered showcase theme MP4 to exact 1:1 voice duration
+            tier_used = f"tier1_showcase_loop:{tier1_mp4.name}"
+            looped_p = tmp_dir / "tier1_loop.mp4"
+            _normalize_video_clip(tier1_mp4, looped_p, target_sec=desired_dur, loop_to_fit=True)
+            segment_paths.append(looped_p)
+            segment_durs.append(desired_dur)
+        elif mode == "multi_clip" and len(valid_luma) >= 2:
+            tier_used = "luma_multi_clip"
             for idx, lpath in enumerate(valid_luma[:3]):
                 norm_p = tmp_dir / f"seg_{idx}.mp4"
                 clip_d = _probe_audio_duration(lpath, fallback_sec=5.0)
@@ -324,7 +322,7 @@ def build_storybook_movie_sync(
                 segment_paths.append(norm_p)
                 segment_durs.append(clip_d)
         else:
-            # Hybrid Cinema Mode: optional Luma Ray2 intro + 3 Ken Burns watercolor scenes scaled to audio duration
+            # Tier 2 (Cloudflare FLUX / Stability AI images) or Tier 3 (Bundled Watercolor PNG themes)
             remaining = desired_dur
             if valid_luma:
                 intro_d = min(5.0, max(2.5, desired_dur * 0.45))
@@ -332,29 +330,32 @@ def build_storybook_movie_sync(
                 _normalize_video_clip(valid_luma[0], norm_intro, target_sec=intro_d)
                 segment_paths.append(norm_intro)
                 segment_durs.append(intro_d)
-                remaining = max(3.5, desired_dur - intro_d + XFADE_SEC)
+                remaining = max(3.0, desired_dur - intro_d + XFADE_SEC)
 
-            scene_caps = (captions or [title])[:3]
-            while len(scene_caps) < 3:
+            n_scenes = desired_scene_count(desired_dur)
+            scene_caps = list(captions or [title])[:n_scenes]
+            while len(scene_caps) < n_scenes:
                 scene_caps.append(title)
 
-            # Account for 0.8s overlap per crossfade so final length matches Grandma's voice duration
-            n_kb = len(scene_caps)
-            total_xfades = (len(segment_paths) + n_kb) - 1
-            seg_d = max(2.2, (remaining + total_xfades * XFADE_SEC) / float(n_kb))
+            has_custom_panels = bool(panel_pngs and any(p and len(p) > 2048 for p in panel_pngs))
+            tier_used = "tier2_flux_ai_scenes" if has_custom_panels else "tier3_watercolor_themes"
+
+            total_xfades = max(0, (len(segment_paths) + n_scenes) - 1)
+            seg_d = max(2.0, (remaining + total_xfades * XFADE_SEC) / float(n_scenes))
 
             for idx, cap in enumerate(scene_caps):
-                png_p = tmp_dir / f"scene_{idx}.png"
-                if panel_pngs and idx < len(panel_pngs) and panel_pngs[idx]:
-                    png_p.write_bytes(panel_pngs[idx])
+                img_p = tmp_dir / f"scene_{idx}.png"
+                if panel_pngs and idx < len(panel_pngs) and panel_pngs[idx] and len(panel_pngs[idx]) > 1024:
+                    img_p.write_bytes(panel_pngs[idx])
                 else:
-                    png_p.write_bytes(_render_watercolor_scene_png(title, cap, idx + 1))
+                    theme = select_watercolor_theme(f"{title} {cap} {transcript}", scene_index=idx)
+                    img_p.write_bytes(load_theme_watercolor_bytes(theme, scene_index=idx))
                 seg_p = tmp_dir / f"seg_kb_{idx}.mp4"
-                _render_ken_burns_segment(png_p, seg_p, duration_sec=seg_d, scene_idx=idx)
+                _render_ken_burns_segment(img_p, seg_p, duration_sec=seg_d, scene_idx=idx)
                 segment_paths.append(seg_p)
                 segment_durs.append(seg_d)
 
-        # Stitch normalized segments with 0.8s xfade crossfades (FFmpeg 4.4 safe timebase & SAR)
+        # Stitch normalized segments with 0.8s xfade crossfades
         stitched_video = tmp_dir / "stitched.mp4"
         if len(segment_paths) == 1:
             shutil.copyfile(segment_paths[0], stitched_video)
@@ -390,6 +391,8 @@ def build_storybook_movie_sync(
                     filter_complex,
                     "-map",
                     f"[{cur_label}]",
+                    "-t",
+                    f"{desired_dur:.2f}",
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -402,34 +405,129 @@ def build_storybook_movie_sync(
             )
             _run_ffmpeg(cmd)
 
-        # Mux Grandma's real voice audio (or gentle fallback lullaby) into final .mp4
-        if has_real_audio and audio_path:
-            mux_audio = audio_path
-        else:
-            mux_audio = _make_gentle_lullaby_wav(desired_dur, tmp_dir / "lullaby.wav")
+        # Burn in clean, readable bottom subtitles synced to the transcript (if present)
+        video_for_mux = stitched_video
+        srt_path = tmp_dir / "story.srt"
+        if _write_transcript_srt(transcript, desired_dur, srt_path):
+            subbed_video = tmp_dir / "stitched_sub.mp4"
+            escaped_srt = str(srt_path).replace("\\", "/").replace(":", "\\:")
+            style = (
+                "FontName=DejaVu Sans,FontSize=17,PrimaryColour=&H00FFFFFF,"
+                "OutlineColour=&H00121826,BackColour=&H99090D16,BorderStyle=4,"
+                "Outline=1,Shadow=0,Alignment=2,MarginV=22"
+            )
+            try:
+                _run_ffmpeg(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-i",
+                        str(stitched_video),
+                        "-vf",
+                        f"subtitles='{escaped_srt}':force_style='{style}'",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-an",
+                        str(subbed_video),
+                    ]
+                )
+                if subbed_video.exists() and subbed_video.stat().st_size > 2048:
+                    video_for_mux = subbed_video
+            except Exception:
+                video_for_mux = stitched_video
 
-        mux_cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(stitched_video),
-            "-i",
-            str(mux_audio),
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(final_mp4),
-        ]
+        # Audio: Mix `backend/assets/lullaby_bed.mp3` at 12% volume under Amma's real voice
+        lullaby_bed = ASSETS_DIR / "lullaby_bed.mp3"
+        if has_real_audio and audio_path:
+            if lullaby_bed.exists() and lullaby_bed.stat().st_size > 1024:
+                mux_cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(video_for_mux),
+                    "-i",
+                    str(audio_path),
+                    "-stream_loop",
+                    "-1",
+                    "-i",
+                    str(lullaby_bed),
+                    "-filter_complex",
+                    "[1:a]volume=1.0[voice];[2:a]volume=0.12[bed];[voice][bed]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "[aout]",
+                    "-t",
+                    f"{desired_dur:.2f}",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                    str(final_mp4),
+                ]
+            else:
+                mux_cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(video_for_mux),
+                    "-i",
+                    str(audio_path),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-t",
+                    f"{desired_dur:.2f}",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                    str(final_mp4),
+                ]
+        else:
+            fallback_audio = (
+                lullaby_bed
+                if (lullaby_bed.exists() and lullaby_bed.stat().st_size > 1024)
+                else _make_gentle_lullaby_wav(desired_dur, tmp_dir / "lullaby.wav")
+            )
+            mux_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(video_for_mux),
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(fallback_audio),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-t",
+                f"{desired_dur:.2f}",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                str(final_mp4),
+            ]
         _run_ffmpeg(mux_cmd)
 
     actual_dur = _probe_audio_duration(final_mp4, fallback_sec=desired_dur)
@@ -439,6 +537,7 @@ def build_storybook_movie_sync(
         "movie_url": f"/api/media/movies/{final_mp4.name}",
         "duration_sec": round(actual_dur, 2),
         "mode": mode,
+        "tier": tier_used,
         "cached": False,
         "has_real_voice": has_real_audio,
         "luma_clips_used": len([p for p in (luma_clips or []) if p.exists()]),

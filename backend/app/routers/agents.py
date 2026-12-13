@@ -73,11 +73,19 @@ async def maskvault_redact_file(file: UploadFile = File(...)):
     raw = await file.read()
     fname = (file.filename or "").lower()
     if fname.endswith((".png", ".jpg", ".jpeg", ".webp")):
-        sample_txt = (
-            "Patient: Savitri Devi Sharma | Aadhaar: 4829 7310 6542 | PAN: ABZPS7291K | "
-            "Phone: +91 98480 55123 | MRN-VJA-908412 | Frusenex 40mg, Telma 40mg, Glycomet 500mg"
-        )
-        res = await maskvault_agent.redact(sample_txt, image_bytes=raw)
+        # Run real OCR/Rekognition text extraction on the uploaded image itself
+        # (never inject synthetic patient PII onto clean pill-strip photos!)
+        from PIL import Image
+        import io as _io
+
+        extracted_txt = ""
+        try:
+            img = Image.open(_io.BytesIO(raw)).convert("RGB")
+            boxes, _ = maskvault_agent._extract_word_boxes(raw, img, known_text="")
+            extracted_txt = " ".join(str(b.get("text", "")) for b in boxes).strip()
+        except Exception:
+            extracted_txt = ""
+        res = await maskvault_agent.redact(extracted_txt, image_bytes=raw)
     else:
         text = raw.decode("utf-8", errors="ignore")
         res = await maskvault_agent.redact(text)

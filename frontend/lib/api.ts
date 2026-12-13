@@ -12,6 +12,19 @@ export function mediaUrl(path?: string | null): string {
   return `${API_BASE}${path.startsWith("/") ? "" : "/"}${path}`;
 }
 
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  if (typeof window !== "undefined") {
+    try {
+      const tok = window.localStorage.getItem("kutumbos_auth_token");
+      if (tok) headers["Authorization"] = `Bearer ${tok}`;
+    } catch {
+      // ignore
+    }
+  }
+  return headers;
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
@@ -20,24 +33,31 @@ async function handleJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
-  return handleJson<T>(res);
-}
-
-export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+    headers: authHeaders(),
+    signal,
   });
   return handleJson<T>(res);
 }
 
-export async function apiPostForm<T>(path: string, formData: FormData): Promise<T> {
+export async function apiPost<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  });
+  return handleJson<T>(res);
+}
+
+export async function apiPostForm<T>(path: string, formData: FormData, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: authHeaders(),
     body: formData,
+    signal,
   });
   return handleJson<T>(res);
 }

@@ -112,7 +112,7 @@ export function SarkariPanel() {
                 {(s.checklist || []).slice(0, 3).map((step: string, i: number) => (
                   <li key={i} className="flex items-start gap-1.5">
                     <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
-                    <span>{step}</span>
+                    <span>{String(step).replace(/^[\s\-•*·]+/, "")}</span>
                   </li>
                 ))}
               </ul>
@@ -186,9 +186,10 @@ export function SarkariPanel() {
                       const isDup = (billAudit.duplicates || []).some(
                         (d: any) => d.item === li.description && d.date === li.date
                       );
-                      const isOver = (billAudit.overcharges || []).some(
+                      const overMatch = (billAudit.overcharges || []).find(
                         (o: any) => o.item === li.description
                       );
+                      const isOver = Boolean(overMatch);
                       return (
                         <tr
                           key={idx}
@@ -206,7 +207,7 @@ export function SarkariPanel() {
                               </span>
                             ) : isOver ? (
                               <span className="rounded bg-amber-500/30 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
-                                INFLATED CAP
+                                {overMatch?.issue || "INFLATED CAP"}
                               </span>
                             ) : (
                               <span className="text-emerald-400">OK</span>

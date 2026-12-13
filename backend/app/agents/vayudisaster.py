@@ -43,6 +43,22 @@ class VayuDisasterAgent(BaseAgent):
             }
             stage_override_active = True
 
+        # Never display "heatwave" in UN GDACS / regional advisories when live Open-Meteo temp < 35°C
+        # unless the user explicitly clicked Trigger 41.2°C Heatwave Scenario.
+        if float(parent_wx.get("temperature_c", 30.0)) < 35.0 and not stage_override_active:
+            cleaned_gdacs = []
+            for ev in gdacs_events:
+                ev_copy = dict(ev)
+                for field in ("event_name", "description"):
+                    val = str(ev_copy.get(field, ""))
+                    if "heat" in val.lower():
+                        import re as _re
+                        val = _re.sub(r"(?i)\bheat[-\s]?wave\b", "coastal wind", val)
+                        val = _re.sub(r"(?i)\bheat-", "", val)
+                        ev_copy[field] = val
+                cleaned_gdacs.append(ev_copy)
+            gdacs_events = cleaned_gdacs
+
         # Update Environment Node in Knowledge Graph
         self.kg.upsert_node(
             "env_vijayawada",

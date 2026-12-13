@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect } from "react";
 import { X } from "lucide-react";
 import { useEventStream } from "@/lib/useEventStream";
 import { useKutumbStore } from "@/lib/store";
+import { attachGlobalVoiceNavGuards } from "@/lib/tts";
 import { ParentHeader } from "@/components/shell/ParentHeader";
 import { FamilyHome } from "@/components/consumer/FamilyHome";
 import { AgentDrawer } from "@/components/engineer/AgentDrawer";
@@ -10,6 +12,10 @@ import { DeveloperXRay } from "@/components/xray/DeveloperXRay";
 
 export default function ParentPage() {
   useEventStream();
+
+  useEffect(() => {
+    return attachGlobalVoiceNavGuards();
+  }, []);
 
   const toast = useKutumbStore((s) => s.toast);
   const clearToast = useKutumbStore((s) => s.clearToast);

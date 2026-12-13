@@ -16,9 +16,17 @@ import {
   Volume2,
 } from "lucide-react";
 import { apiPost, apiPostForm, mediaUrl } from "@/lib/api";
+import { hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { useEventStream } from "@/lib/useEventStream";
-import { speakBrowserText, stopBrowserSpeech } from "@/lib/tts";
+import {
+  attachGlobalVoiceNavGuards,
+  playManagedAudio,
+  registerVoiceAbortController,
+  releaseVoiceAbortController,
+  speakBrowserText,
+  stopAllVoice,
+} from "@/lib/tts";
 import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
 
 const GREETINGS: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
@@ -99,6 +107,10 @@ export function AmmaKiosk() {
   const [activeAction, setActiveAction] = useState<string>("IDLE");
 
   const recRef = useRef<any>(null);
+  const storyRecRef = useRef<any>(null);
+  const cmdMediaRecRef = useRef<MediaRecorder | null>(null);
+  const cmdStreamRef = useRef<MediaStream | null>(null);
+  const cmdChunksRef = useRef<Blob[]>([]);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -107,18 +119,27 @@ export function AmmaKiosk() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
+    // QR Pairing Safeguard: accept ?token=<signed_family_token> directly with zero login wall
+    hydrateTokenFromQuery().catch(() => {});
+    const detachNav = attachGlobalVoiceNavGuards();
     return () => {
-      stopBrowserSpeech();
+      detachNav();
+      stopAllVoice();
       if (timerRef.current) clearInterval(timerRef.current);
+      try {
+        recRef.current?.stop();
+        storyRecRef.current?.stop();
+      } catch {}
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+      if (cmdStreamRef.current) cmdStreamRef.current.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
   const playAudible = (text: string, audioUrl?: string | null, l: "en-IN" | "hi-IN" | "te-IN" = lang) => {
+    stopAllVoice();
     setSpokenText(text);
     if (audioUrl) {
-      const a = new Audio(mediaUrl(audioUrl));
-      a.play().catch(() => speakBrowserText(text, l));
+      playManagedAudio(mediaUrl(audioUrl), text, l);
     } else {
       speakBrowserText(text, l);
     }
@@ -133,27 +154,58 @@ export function AmmaKiosk() {
   };
 
   const executeVoiceIntent = async (transcript: string, l = lang) => {
+    stopAllVoice();
     setGreeted(true);
+    const ctrl = registerVoiceAbortController();
     try {
-      const res = await apiPost<any>("/api/voice/route-intent", {
-        persona: "amma",
-        transcript,
-        language: l,
-        last_spoken: spokenText,
-      });
+      const res = await apiPost<any>(
+        "/api/voice/route-intent",
+        {
+          persona: "amma",
+          transcript,
+          language: l,
+          last_spoken: spokenText,
+        },
+        ctrl.signal
+      );
       setActiveAction(res.action);
       playAudible(res.spoken_response, res.audio_url, l);
       await refreshAll();
-      if (res.action === "RECORD_STORY") {
-        // Ready story recorder pane cleanly
+    } catch (err: any) {
+      if (err?.name !== "AbortError") {
+        playAudible("Amma, please tap again gently.", null, l);
       }
-    } catch {
-      playAudible("Amma, please tap again gently.", null, l);
+    } finally {
+      releaseVoiceAbortController(ctrl);
     }
   };
 
-  // Giant Pulsing Tap & Speak Orb
+  const executeVoiceAudioFallback = async (blob: Blob, l = lang) => {
+    stopAllVoice();
+    const ctrl = registerVoiceAbortController();
+    try {
+      const fd = new FormData();
+      fd.append("audio", blob, "amma_cmd.webm");
+      fd.append("persona", "amma");
+      fd.append("language", l);
+      fd.append("transcript", "");
+      fd.append("last_spoken", spokenText);
+      const res = await apiPostForm<any>("/api/voice/route-audio", fd, ctrl.signal);
+      setActiveAction(res.action);
+      playAudible(res.spoken_response, res.audio_url, l);
+      await refreshAll();
+    } catch (err: any) {
+      if (err?.name !== "AbortError") {
+        playAudible("I didn't catch that, Amma. Please tap and try again.", null, l);
+      }
+    } finally {
+      releaseVoiceAbortController(ctrl);
+    }
+  };
+
+  // Giant Pulsing Tap & Speak Orb — routes real transcript (with Whisper audio fallback)
   const handleOrbTap = async () => {
+    stopAllVoice();
     if (!greeted) {
       setGreeted(true);
       playAudible(GREETINGS[lang], null, lang);
@@ -170,6 +222,11 @@ export function AmmaKiosk() {
       try {
         recRef.current?.stop();
       } catch {}
+      try {
+        if (cmdMediaRecRef.current && cmdMediaRecRef.current.state !== "inactive") {
+          cmdMediaRecRef.current.stop();
+        }
+      } catch {}
       return;
     }
 
@@ -179,26 +236,92 @@ export function AmmaKiosk() {
         : null;
 
     if (!SpeechRec) {
-      // Headless / no SpeechRec browser: run live voice-intent greeting or repeat cleanly
-      await executeVoiceIntent("Read my medicines for today", lang);
-      return;
+      // Fallback: record short audio clip for Whisper routing if SpeechRecognition is unavailable
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        cmdStreamRef.current = stream;
+        cmdChunksRef.current = [];
+        const mr = new MediaRecorder(stream);
+        cmdMediaRecRef.current = mr;
+        mr.ondataavailable = (ev) => {
+          if (ev.data.size > 0) cmdChunksRef.current.push(ev.data);
+        };
+        mr.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(cmdChunksRef.current, { type: "audio/webm" });
+          if (blob.size > 200) {
+            await executeVoiceAudioFallback(blob, lang);
+          }
+        };
+        mr.start();
+        setListeningCmd(true);
+        setSpokenText("Listening warmly, Amma... tap again when finished!");
+        return;
+      } catch {
+        await executeVoiceIntent("", lang);
+        return;
+      }
     }
 
     try {
-      stopBrowserSpeech();
+      let heardTranscript = "";
+      // Also capture short audio concurrently in case browser SpeechRecognition returns empty
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        cmdStreamRef.current = stream;
+        cmdChunksRef.current = [];
+        const mr = new MediaRecorder(stream);
+        cmdMediaRecRef.current = mr;
+        mr.ondataavailable = (ev) => {
+          if (ev.data.size > 0) cmdChunksRef.current.push(ev.data);
+        };
+        mr.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          if (!heardTranscript.trim() && cmdChunksRef.current.length > 0) {
+            const blob = new Blob(cmdChunksRef.current, { type: "audio/webm" });
+            if (blob.size > 200) {
+              await executeVoiceAudioFallback(blob, lang);
+            }
+          }
+        };
+        mr.start();
+      } catch {
+        // SpeechRecognition can still work without separate MediaRecorder
+      }
+
       const rec = new SpeechRec();
       rec.lang = lang;
       rec.continuous = false;
       rec.interimResults = false;
       rec.onresult = (ev: any) => {
-        const text = ev.results?.[0]?.[0]?.transcript || "";
+        const text = (ev.results?.[0]?.[0]?.transcript || "").trim();
+        heardTranscript = text;
         setListeningCmd(false);
-        if (text.trim()) {
+        try {
+          if (cmdMediaRecRef.current && cmdMediaRecRef.current.state !== "inactive") {
+            cmdMediaRecRef.current.stop();
+          }
+        } catch {}
+        if (text) {
           executeVoiceIntent(text, lang);
         }
       };
-      rec.onerror = () => setListeningCmd(false);
-      rec.onend = () => setListeningCmd(false);
+      rec.onerror = () => {
+        setListeningCmd(false);
+        try {
+          if (cmdMediaRecRef.current && cmdMediaRecRef.current.state !== "inactive") {
+            cmdMediaRecRef.current.stop();
+          }
+        } catch {}
+      };
+      rec.onend = () => {
+        setListeningCmd(false);
+        try {
+          if (cmdMediaRecRef.current && cmdMediaRecRef.current.state !== "inactive") {
+            cmdMediaRecRef.current.stop();
+          }
+        } catch {}
+      };
       recRef.current = rec;
       rec.start();
       setListeningCmd(true);
@@ -215,11 +338,38 @@ export function AmmaKiosk() {
   };
 
   const startStoryRecording = async () => {
+    stopAllVoice();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
       storyTranscriptRef.current = "";
+
+      // Run browser SpeechRecognition alongside MediaRecorder to capture Amma's REAL spoken story
+      const SpeechRec =
+        typeof window !== "undefined"
+          ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+          : null;
+      if (SpeechRec) {
+        try {
+          const srec = new SpeechRec();
+          srec.lang = lang;
+          srec.continuous = true;
+          srec.interimResults = true;
+          srec.onresult = (ev: any) => {
+            const full = Array.from(ev.results)
+              .map((r: any) => r[0]?.transcript || "")
+              .join(" ")
+              .trim();
+            if (full) storyTranscriptRef.current = full;
+          };
+          srec.start();
+          storyRecRef.current = srec;
+        } catch {
+          storyRecRef.current = null;
+        }
+      }
+
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
@@ -233,6 +383,9 @@ export function AmmaKiosk() {
       };
       mr.onstop = async () => {
         if (timerRef.current) clearInterval(timerRef.current);
+        try {
+          storyRecRef.current?.stop();
+        } catch {}
         stream.getTracks().forEach((t) => t.stop());
         const dur = Math.max(1.0, (performance.now() - startMsRef.current) / 1000);
         const blob = new Blob(chunksRef.current, { type: mimeType || "audio/webm" });
@@ -253,6 +406,9 @@ export function AmmaKiosk() {
 
   const stopStoryRecording = () => {
     setRecordingStory(false);
+    try {
+      storyRecRef.current?.stop();
+    } catch {}
     if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
       mediaRecRef.current.stop();
     }
@@ -263,12 +419,9 @@ export function AmmaKiosk() {
     try {
       const fd = new FormData();
       fd.append("audio", blob, filename);
-      fd.append("title", "Amma's Evening Story");
-      fd.append(
-        "transcript",
-        storyTranscriptRef.current ||
-          "Tonight I remember our golden lanterns floating along the Krishna river in Vijayawada. Goodnight little Aarav!"
-      );
+      // NEVER send hardcoded Vijayawada text or generic "Amma's Evening Story" — let Whisper + Nova Pro title it!
+      fd.append("title", "");
+      fd.append("transcript", storyTranscriptRef.current.trim());
       fd.append("language", lang);
       fd.append("duration_sec", String(Number(durSec.toFixed(2))));
       await apiPostForm("/api/kathapulse/story-audio", fd);
@@ -287,12 +440,13 @@ export function AmmaKiosk() {
   const handleClipUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    storyTranscriptRef.current = "";
     await uploadRealVoice(file, file.name, 5.0);
     e.target.value = "";
   };
 
   const answerWelfareOk = async () => {
-    stopBrowserSpeech();
+    stopAllVoice();
     await apiPost("/api/vision/welfare-response", {
       alert_id: ammaPhone.welfare_alert_id,
       responded_ok: true,

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { Check, Copy, ExternalLink, Film, PhoneCall, QrCode, X } from "lucide-react";
+import { getAuthToken, loginJudgeDemo } from "@/lib/auth";
 
 interface Props {
   open: boolean;
@@ -12,19 +13,31 @@ interface Props {
 
 export function PairDevicesModal({ open, onClose }: Props) {
   const [baseUrl, setBaseUrl] = useState("http://localhost:3000");
+  const [familyToken, setFamilyToken] = useState<string>("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       setBaseUrl(window.location.origin);
     }
+    if (!open) return;
+    const existing = getAuthToken();
+    if (existing) {
+      setFamilyToken(existing);
+    } else {
+      // Auto-mint a signed family demo token so QR codes ALWAYS bypass any login wall on phones
+      loginJudgeDemo()
+        .then(({ token }) => setFamilyToken(token))
+        .catch(() => {});
+    }
   }, [open]);
 
   if (!open) return null;
 
   const cleanBase = baseUrl.replace(/\/$/, "");
-  const ammaUrl = `${cleanBase}/amma`;
-  const aaravUrl = `${cleanBase}/aarav`;
+  const tokenSuffix = familyToken ? `?token=${encodeURIComponent(familyToken)}` : "";
+  const ammaUrl = `${cleanBase}/amma/${tokenSuffix}`;
+  const aaravUrl = `${cleanBase}/aarav/${tokenSuffix}`;
 
   const copyLink = (url: string, key: string) => {
     navigator.clipboard?.writeText(url).catch(() => {});

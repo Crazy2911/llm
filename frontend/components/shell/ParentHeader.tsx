@@ -1,34 +1,57 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Film, HeartHandshake, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ChevronDown, Film, HeartHandshake, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { AuthProfile, clearAuthSession, getAuthProfile, hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
+import { stopAllVoice } from "@/lib/tts";
 import { PairDevicesModal } from "@/components/consumer/PairDevicesModal";
 
 export function ParentHeader() {
+  const router = useRouter();
   const xrayMode = useKutumbStore((s) => s.xrayMode);
   const setXrayMode = useKutumbStore((s) => s.setXrayMode);
   const [pairOpen, setPairOpen] = useState(false);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+  const [profile, setProfile] = useState<AuthProfile | null>(null);
+
+  useEffect(() => {
+    setProfile(getAuthProfile());
+    hydrateTokenFromQuery().then((p) => {
+      if (p) setProfile(p);
+    });
+  }, []);
+
+  const handleSignOut = () => {
+    stopAllVoice();
+    clearAuthSession();
+    router.push("/");
+  };
 
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-[#ECE7DF] bg-[#FAF8F5]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          {/* Warm Parent Brand */}
+          {/* Warm Parent Brand + Active Signed-In Family Badge */}
           <Link href="/parent" className="flex items-center gap-3 text-left">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2E7D5B] text-white shadow-sm">
               <HeartHandshake className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-lg font-bold tracking-tight text-[#1F2937]">KutumbOS</span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#2E7D5B]">
-                  Parent Home
+                <span
+                  data-testid="active-family-badge"
+                  className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#2E7D5B]"
+                >
+                  {profile?.family_name || "Kanuru Demo Family"}
                 </span>
               </div>
-              <p className="text-xs text-[#6B7280]">Rahul · Quiet circle of care for Amma &amp; Aarav</p>
+              <p className="text-xs text-[#6B7280]">
+                {profile?.parent_name || "Rahul"} · Quiet circle of care for Amma &amp; Aarav
+              </p>
             </div>
           </Link>
 
@@ -95,6 +118,15 @@ export function ParentHeader() {
             >
               <Zap className={`h-3.5 w-3.5 ${xrayMode ? "text-amber-400" : "text-[#D97706]"}`} />
               Developer X-Ray Mode
+            </button>
+
+            <button
+              onClick={handleSignOut}
+              data-testid="sign-out-btn"
+              className="flex items-center gap-1.5 rounded-full border border-[#DFD8CC] bg-white px-3 py-2 text-xs font-semibold text-[#6B7280] transition hover:border-rose-300 hover:bg-rose-50 hover:text-[#DC2626]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
             </button>
           </div>
         </div>

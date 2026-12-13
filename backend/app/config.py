@@ -8,6 +8,8 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_ROOT.parent
 STATE_DIR = BACKEND_ROOT / ".state"
 MEDIA_CACHE_DIR = STATE_DIR / "media"
+ASSETS_DIR = BACKEND_ROOT / "assets"
+STORY_THEMES_DIR = ASSETS_DIR / "story_themes"
 DATA_DIR = Path(__file__).resolve().parent / "data"
 SAMPLE_DATA_DIR = BACKEND_ROOT / "sample_data"
 
@@ -57,6 +59,13 @@ class Settings(BaseSettings):
     # Bedrock Guardrails Policy Layer
     bedrock_guardrail_id: str = ""
     bedrock_guardrail_version: str = "DRAFT"
+
+    # Cloudflare Workers AI (Whisper STT fallback + FLUX.1-schnell Story Scene Generation)
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+
+    # Family Auth HMAC Token Secret
+    auth_secret: str = "kutumbos-kanuru-family-hmac-secret-2026"
 
     # Hugging Face Pretrained Inference (Optional — graceful fallback when unset)
     hf_token: str = ""

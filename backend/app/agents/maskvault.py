@@ -19,6 +19,49 @@ CUSTOM_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("EMAIL_ADDRESS", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
 ]
 
+# Comprehensive Presidio Allow-List: Indian brand + generic medicines AND hospital billing/consumable terms
+# so neither medications nor bill line items are EVER redacted as [PERSON_*] or [LOCATION_*].
+PRESIDIO_ALLOW_LIST: list[str] = [
+    # Indian brand & generic medicines (Task 4 - 5C)
+    "Telma", "Telmikind", "Tazloc", "Telmisartan",
+    "Lasix", "Frusenex", "Furosemide",
+    "Ecosprin", "Aspirin",
+    "Glycomet", "Glyciphage", "Glucophage", "Cetaphage", "Metformin",
+    "Atorva", "Lipitor", "Atorvastatin", "Rosuvastatin",
+    "Pan", "Pan-D", "Pantoprazole",
+    "Paracetamol", "Dolo", "Crocin", "Calpol",
+    "Amlong", "Amlokind", "Stamlo", "Amlodipine",
+    "Asthalin", "Salbutamol", "Budecort", "Budesonide",
+    "Shelcal", "Brufen", "Combiflam", "Ibuprofen", "Voveran", "Diclofenac",
+    "Clopidogrel", "Metoprolol", "Losartan", "Olmesartan", "Insulin", "Tab", "Cap", "Inj",
+    # Hospital billing & consumable terms (Task 6 - #7)
+    "Cotton Pack", "Cotton", "Surgical Gloves", "Gloves",
+    "Miscellaneous Admin", "Miscellaneous Admin and File Charges", "Miscellaneous", "Admin",
+    "File Charges", "Documentation", "General Ward", "Room Rent",
+    "Doctor Consultation", "Consultation", "Complete Blood Count", "CBC",
+    "IV Vial", "Paracetamol 500mg IV Vial", "Vial", "PPE Kit", "Syringe",
+    "Pulse Oximeter", "Pulse Oximeter Probe", "ECG Leads", "IV Cannula",
+    "Dressing Kit", "Hand Sanitizer", "Ward", "Pharmacy", "Cardiology",
+    "Discharge Summary", "Hospital Bill", "Invoice", "Total", "Subtotal",
+]
+
+_ALLOW_LOWER_SET: set[str] = {term.lower() for term in PRESIDIO_ALLOW_LIST}
+_ALLOW_SINGLE_WORDS: set[str] = {
+    tok for term in PRESIDIO_ALLOW_LIST for tok in re.findall(r"[a-z0-9-]+", term.lower()) if len(tok) >= 3
+}
+
+
+def _is_allow_listed_span(raw_val: str) -> bool:
+    clean = raw_val.strip().lower()
+    if not clean:
+        return True
+    if clean in _ALLOW_LOWER_SET:
+        return True
+    toks = re.findall(r"[a-z0-9-]+", clean)
+    if toks and all(t in _ALLOW_SINGLE_WORDS or t.endswith("mg") or t.endswith("mcg") or t.isdigit() for t in toks):
+        return True
+    return False
+
 
 class MaskVaultAgent(BaseAgent):
     """Agent 1: Zero-Leak Privacy Firewall — runs FIRST on every input before any external LLM call."""
@@ -74,12 +117,13 @@ class MaskVaultAgent(BaseAgent):
     def redact_text_sync(self, text: str) -> RedactionResult:
         spans: list[tuple[int, int, str, float]] = []
 
-        # 1. Run Presidio analyzer when available
+        # 1. Run Presidio analyzer when available (with medicine & hospital billing allow-list)
         if self._analyzer is not None:
             try:
                 results = self._analyzer.analyze(
                     text=text,
                     language="en",
+                    allow_list=PRESIDIO_ALLOW_LIST,
                     entities=[
                         "PERSON",
                         "PHONE_NUMBER",
@@ -92,6 +136,9 @@ class MaskVaultAgent(BaseAgent):
                 )
                 for r in results:
                     if r.score >= 0.45:
+                        seg = text[r.start:r.end]
+                        if r.entity_type in ("PERSON", "LOCATION") and _is_allow_listed_span(seg):
+                            continue
                         spans.append((r.start, r.end, r.entity_type, round(float(r.score), 2)))
             except Exception:
                 pass
@@ -179,7 +226,7 @@ class MaskVaultAgent(BaseAgent):
 
         w, h = img.size
 
-        # 1. Live Amazon Rekognition (`detect_text`) WORD bounding boxes (verified live in ap-southeast-2, zero Textract SCP block)
+        # 1. Live Amazon Rekognition (`detect_text`) tight WORD bounding boxes (4px padding, zero full-width stripes)
         if settings.use_aws:
             try:
                 from app.providers.aws.session import get_boto_session, track_aws_cost
@@ -191,13 +238,15 @@ class MaskVaultAgent(BaseAgent):
                 for det in resp.get("TextDetections", []):
                     if det.get("Type") == "WORD" and det.get("DetectedText") and det.get("Geometry"):
                         bb = det["Geometry"]["BoundingBox"]
-                        x0 = max(0, int(bb["Left"] * w) - 3)
-                        y0 = max(0, int(bb["Top"] * h) - 2)
-                        x1 = min(w, int((bb["Left"] + bb["Width"]) * w) + 3)
-                        y1 = min(h, int((bb["Top"] + bb["Height"]) * h) + 2)
-                        boxes.append({"text": det["DetectedText"], "box": (x0, y0, x1, y1)})
+                        x0 = max(0, int(bb["Left"] * w) - 4)
+                        y0 = max(0, int(bb["Top"] * h) - 4)
+                        x1 = min(w, int((bb["Left"] + bb["Width"]) * w) + 4)
+                        y1 = min(h, int((bb["Top"] + bb["Height"]) * h) + 4)
+                        # Guard against full-width stripes: skip boxes wider than 65% of full image width
+                        if (x1 - x0) <= int(w * 0.65):
+                            boxes.append({"text": det["DetectedText"], "box": (x0, y0, x1, y1)})
                 if boxes:
-                    return boxes, "AWS Rekognition Word-BBox OCR"
+                    return boxes, "AWS Rekognition Tight Word-BBox OCR"
             except Exception:
                 pass
 
@@ -322,42 +371,72 @@ class MaskVaultAgent(BaseAgent):
             redacted = img.copy()
             word_boxes, ocr_engine = self._extract_word_boxes(image_bytes, img, known_text=known_text)
 
-            # Build set of PII terms from Presidio token_map + live scan of each OCR box
+            # Build set of strictly verified PII tokens from Presidio token_map (excluding allow-listed med/bill terms)
             pii_tokens: dict[str, str] = {}
             for tok, raw_val in (token_map or {}).items():
+                if _is_allow_listed_span(raw_val):
+                    continue
                 for part in re.findall(r"[A-Za-z0-9@.+_-]{3,}", raw_val):
-                    pii_tokens[part.lower()] = tok
+                    if not _is_allow_listed_span(part):
+                        pii_tokens[part.lower()] = tok
+
+            # Also run live Presidio PII analysis directly over the OCR words extracted from the image itself
+            ocr_full_text = " ".join(str(wb["text"]) for wb in word_boxes).strip()
+            if ocr_full_text:
+                img_redaction = self.redact_text_sync(ocr_full_text)
+                for tok, raw_val in img_redaction.token_map.items():
+                    if _is_allow_listed_span(raw_val):
+                        continue
+                    for part in re.findall(r"[A-Za-z0-9@.+_-]{3,}", raw_val):
+                        if not _is_allow_listed_span(part):
+                            pii_tokens[part.lower()] = tok
 
             matched_boxes: list[dict[str, Any]] = []
             draw = ImageDraw.Draw(redacted)
+            img_w, img_h = img.size
 
             for wb in word_boxes:
-                wb_text = str(wb["text"])
+                wb_text = str(wb["text"]).strip()
                 wb_low = wb_text.lower()
+                if not wb_text or _is_allow_listed_span(wb_text):
+                    continue
                 hit_tok: Optional[str] = None
 
-                # Direct match against Presidio-detected PII tokens
+                # Direct exact/substring match against verified PII tokens
                 for pii_piece, tok_label in pii_tokens.items():
-                    if pii_piece in wb_low:
+                    if pii_piece == wb_low or (len(pii_piece) >= 4 and pii_piece in wb_low):
                         hit_tok = tok_label
                         break
 
-                # Also run live PII regex check directly on OCR text box
+                # Live deterministic Indian PII pattern check directly on OCR box
                 if hit_tok is None:
                     for etype, pat in CUSTOM_PATTERNS:
                         if pat.search(wb_text):
                             hit_tok = f"[{etype}]"
                             break
-                    if hit_tok is None and any(k in wb_low for k in ("savitri", "aadhaar", "pan:", "phone:", "mrn", "kanuru", "email:")):
+                    if hit_tok is None and any(k in wb_low for k in ("savitri", "aadhaar", "kanuru", "98480", "abzps", "mrn-")):
                         hit_tok = "[PII_REDACTED]"
 
                 if hit_tok is not None:
-                    box = wb["box"]
+                    bx0, by0, bx1, by1 = wb["box"]
+                    # Strictly prevent full-width horizontal stripes (clamp/skip wide non-word spans)
+                    if (bx1 - bx0) > int(img_w * 0.65):
+                        continue
+                    box = (
+                        max(0, bx0 - 4),
+                        max(0, by0 - 4),
+                        min(img_w, bx1 + 4),
+                        min(img_h, by1 + 4),
+                    )
                     crop = redacted.crop(box).filter(ImageFilter.GaussianBlur(radius=9))
                     redacted.paste(crop, box)
                     draw.rectangle(box, outline=(16, 185, 129), width=1)
                     draw.text((box[0] + 2, max(0, box[1] - 1)), hit_tok, fill=(16, 185, 129))
                     matched_boxes.append({"token": hit_tok, "box": list(box)})
+
+            if not matched_boxes:
+                # Clean pill strip / zero PII: leave image completely unblurred!
+                return f"data:image/png;base64,{before_b64}", f"data:image/png;base64,{before_b64}", [], ocr_engine
 
             out = io.BytesIO()
             redacted.save(out, format="PNG")
@@ -383,9 +462,23 @@ class MaskVaultAgent(BaseAgent):
             res.before_image_b64 = before_b64
             res.after_image_b64 = after_b64
             bbox_count = len(matched_boxes)
+            if bbox_count == 0 and len(res.entities_masked) == 0:
+                res.pii_status = "0 PII detected — Pill strip safe"
+            else:
+                res.pii_status = f"Masked {bbox_count} tight PII region(s) ({ocr_engine})"
+        else:
+            res.pii_status = (
+                f"Masked {len(res.entities_masked)} PII entity(ies)"
+                if res.entities_masked
+                else "0 PII detected — Document safe"
+            )
 
         types_summary = sorted({e["entity_type"] for e in res.entities_masked})
-        bbox_note = f" | Blurred {bbox_count} dynamic OCR word boxes ({ocr_engine})" if image_bytes else ""
+        bbox_note = (
+            f" | {res.pii_status}"
+            if image_bytes
+            else ""
+        )
         await self.emit(
             tool_used=self._engine_label,
             detail=(

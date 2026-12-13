@@ -4,38 +4,56 @@ import { useEffect } from "react";
 import { API_BASE } from "@/lib/api";
 import { AgentEvent, useKutumbStore } from "@/lib/store";
 
-export function useEventStream() {
-  const pushEvent = useKutumbStore((s) => s.pushEvent);
-  const setSseConnected = useKutumbStore((s) => s.setSseConnected);
-  const refreshAll = useKutumbStore((s) => s.refreshAll);
+const REFRESH_THROTTLE_MS = 22_000; // Prevent excessive polling; keep SSE event-driven & calm
+const REPLAY_QUIET_WINDOW_MS = 2_000; // Ignore initial 40-event replay burst on connect
 
+export function useEventStream() {
   useEffect(() => {
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
+    let openedAtMs = 0;
+    let lastRefreshMs = 0;
 
-    const scheduleRefresh = () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => {
-        refreshAll();
-      }, 350);
+    const triggerThrottledRefresh = () => {
+      if (closed) return;
+      const now = Date.now();
+      // Ignore the initial SSE replay burst because we already fetch once on mount
+      if (now - openedAtMs < REPLAY_QUIET_WINDOW_MS) return;
+      const elapsed = now - lastRefreshMs;
+      if (elapsed >= REFRESH_THROTTLE_MS) {
+        lastRefreshMs = now;
+        useKutumbStore.getState().refreshAll();
+        return;
+      }
+      if (!refreshTimer) {
+        refreshTimer = setTimeout(() => {
+          refreshTimer = null;
+          if (!closed) {
+            lastRefreshMs = Date.now();
+            useKutumbStore.getState().refreshAll();
+          }
+        }, Math.max(1500, REFRESH_THROTTLE_MS - elapsed));
+      }
     };
 
     const connect = () => {
       if (closed) return;
+      openedAtMs = Date.now();
       es = new EventSource(`${API_BASE}/api/events?replay=40`);
 
       es.onopen = () => {
-        setSseConnected(true);
+        openedAtMs = Date.now();
+        useKutumbStore.getState().setSseConnected(true);
       };
 
       es.addEventListener("agent_event", (ev: MessageEvent) => {
         try {
           const parsed = JSON.parse(ev.data) as AgentEvent;
-          pushEvent(parsed);
+          useKutumbStore.getState().pushEvent(parsed);
           if (parsed.node_ids && parsed.node_ids.length > 0) {
-            scheduleRefresh();
+            triggerThrottledRefresh();
           }
         } catch {
           // ignore malformed chunk
@@ -43,15 +61,17 @@ export function useEventStream() {
       });
 
       es.onerror = () => {
-        setSseConnected(false);
+        useKutumbStore.getState().setSseConnected(false);
         es?.close();
         if (!closed) {
-          reconnectTimer = setTimeout(connect, 2500);
+          reconnectTimer = setTimeout(connect, 5000);
         }
       };
     };
 
-    refreshAll();
+    // Single initial hydrate on mount
+    lastRefreshMs = Date.now();
+    useKutumbStore.getState().refreshAll();
     connect();
 
     return () => {
@@ -60,5 +80,5 @@ export function useEventStream() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [pushEvent, setSseConnected, refreshAll]);
+  }, []);
 }

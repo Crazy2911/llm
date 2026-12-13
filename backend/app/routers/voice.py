@@ -4,10 +4,11 @@ import re
 import time
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, File, Form, UploadFile
 from pydantic import BaseModel
 
 from app.agents.vayudisaster import vayu_disaster_agent
+from app.clients.cloudflare_ai import transcribe_audio_whisper
 from app.events import event_bus
 from app.graph.seed import app_state
 from app.orchestrator.triage import register_alert
@@ -26,6 +27,15 @@ class VoiceIntentRequest(BaseModel):
 
 
 AMMA_PATTERNS: list[tuple[str, list[str]]] = [
+    (
+        "SCAM_LOCK",
+        [
+            r"\bscam\b", r"\bpolice\b", r"\bcbi\b", r"\bupi\b", r"\botp\b", r"\bfraud\b",
+            r"\bdigital\s+arrest\b", r"\barrest", r"\bcustoms\b", r"\bransom\b", r"\btransfer\s+money\b",
+            r"पुलिस", r"ठगी", r"फ्रॉड", r"गिरफ्तार",
+            r"పోలీసు", r"మోసం", r"అరెస్ట్",
+        ],
+    ),
     (
         "CALL_HELP",
         [
@@ -62,7 +72,7 @@ AMMA_PATTERNS: list[tuple[str, list[str]]] = [
     (
         "RECORD_STORY",
         [
-            r"\bstory\b", r"\brecord\b", r"\btell\b", r"\bmemory\b", r"\baarav\b", r"\bkatha\b",
+            r"\bstory\b", r"\brecord\b", r"\btell\b", r"\bmemory\b", r"\baarav\b", r"\bkatha\b", r"\bbedtime\b",
             r"kahani", r"कहानी", r"सुना",
             r"కథ", r"చెప్తా", r"ఆరవ్",
         ],
@@ -82,10 +92,12 @@ AARAV_LIST_PATTERNS = [
 
 def _classify_amma(text: str) -> str:
     low = text.strip().lower()
+    if not low:
+        return "CLARIFY_INTENT"
     for action, patterns in AMMA_PATTERNS:
         if any(re.search(p, low) for p in patterns):
             return action
-    return "RECORD_STORY"
+    return "CLARIFY_INTENT"
 
 
 def _match_story_for_aarav(text: str) -> Optional[dict[str, Any]]:
@@ -150,7 +162,31 @@ async def route_voice_intent(body: VoiceIntentRequest):
         action = _classify_amma(transcript)
         payload: dict[str, Any] = {}
 
-        if action == "READ_MEDICINES":
+        if action == "SCAM_LOCK":
+            app_state.amma_phone.scam_blocked = True
+            app_state.amma_phone.ringing = False
+            app_state.amma_phone.scam_banner_text = (
+                "SCAM CALL BLOCKED! Never share OTP, UPI, or money with callers claiming to be police or CBI. "
+                "Aarav is SAFE. Rahul has been notified immediately."
+            )
+            await register_alert(
+                agent_name="KavachScam (Amma Voice Guard)",
+                severity=TriageLevel.RED,
+                title="AMMA REPORTED SUSPICIOUS SCAM CALL BY VOICE",
+                detail=f"Savitri Devi reported a suspected scam/police/UPI call: '{transcript}'. KavachScam shield locked Amma's Phone.",
+                risk=0.92,
+                node_ids=["grandparent_savitri", "caregiver_rahul"],
+                dispatch_sns=True,
+            )
+            if lang == "hi-IN":
+                spoken = "सावधान अम्मा! यह नकली पुलिस या यूपीआई ठगी कॉल है। कोई ओटीपी या पैसे मत भेजना। मैंने राहुल को तुरंत अलर्ट भेज दिया है।"
+            elif lang == "te-IN":
+                spoken = "జాగ్రత్త అమ్మా! ఇది నకిలీ పోలీసు లేదా యూపీఐ మోసం కాల్. ఎటువంటి ఓటీపీ లేదా డబ్బు పంపకండి. నేను వెంటనే రాహుల్‌కు అలర్ట్ పంపాను."
+            else:
+                spoken = "Stop Amma — this sounds like a scam call! Do not share any OTP or send money. I have locked the call shield and alerted Rahul."
+            payload = {"scam_blocked": True}
+
+        elif action == "READ_MEDICINES":
             rems = app_state.amma_phone.reminders or [
                 {"time": "Morning", "label": "Telma 40mg and Glycomet 500mg after breakfast"},
                 {"time": "Night", "label": "Glycomet 500mg after dinner"},
@@ -211,7 +247,7 @@ async def route_voice_intent(body: VoiceIntentRequest):
                 else "Amma, you can tap the big green circle and say record a story, read my medicines, check the weather, or call for help."
             )
 
-        else:  # RECORD_STORY
+        elif action == "RECORD_STORY":
             if lang == "hi-IN":
                 spoken = "बहुत बढ़िया अम्मा! आरव आपकी कहानी सुनने के लिए तैयार है। अब आप अपनी कहानी सुनाना शुरू कीजिए।"
             elif lang == "te-IN":
@@ -219,6 +255,15 @@ async def route_voice_intent(body: VoiceIntentRequest):
             else:
                 spoken = "Wonderful Amma! Aarav is excited for tonight's bedtime story. Please start speaking your memory now."
             payload = {"start_recording": True}
+
+        else:  # CLARIFY_INTENT (never blindly default every tap to Aarav's story!)
+            if lang == "hi-IN":
+                spoken = "मैं सुन रही हूँ अम्मा। आप कह सकती हैं — मेरी दवाई बताओ, मौसम कैसा है, कहानी सुनाओ, या मदद बुलाओ।"
+            elif lang == "te-IN":
+                spoken = "నేను వింటున్నాను అమ్మా. మీరు నా మందులు చెప్పు, వాతావరణం ఎలా ఉంది, కథ చెప్తాను, లేదా సహాయం కావాలి అని చెప్పవచ్చు."
+            else:
+                spoken = "I'm listening, Amma. You can say: read my medicines, check the weather, block a scam call, call for help, or tell a story for Aarav."
+            payload = {"clarify": True}
 
         audio_url = await _maybe_polly_tts(spoken, lang)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -300,3 +345,33 @@ async def route_voice_intent(body: VoiceIntentRequest):
         "language": lang,
         "payload": payload,
     }
+
+
+@router.post("/route-audio")
+async def route_voice_audio(
+    audio: UploadFile = File(...),
+    persona: Literal["amma", "aarav"] = Form(default="amma"),
+    language: Literal["en-IN", "hi-IN", "te-IN"] = Form(default="en-IN"),
+    transcript: str = Form(default=""),
+    last_spoken: Optional[str] = Form(default=None),
+):
+    """
+    Voice intent routing with Cloudflare Workers AI `@cf/openai/whisper` fallback
+    when browser SpeechRecognition returned an empty transcript.
+    """
+    raw = await audio.read()
+    final_tx = (transcript or "").strip()
+    if not final_tx and raw:
+        w_tx = await transcribe_audio_whisper(raw, filename=audio.filename or "voice_cmd.webm")
+        if w_tx:
+            final_tx = w_tx
+    res = await route_voice_intent(
+        VoiceIntentRequest(
+            persona=persona,
+            transcript=final_tx,
+            language=language,
+            last_spoken=last_spoken,
+        )
+    )
+    res["resolved_transcript"] = final_tx
+    return res

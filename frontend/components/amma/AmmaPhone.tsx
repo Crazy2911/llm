@@ -112,7 +112,7 @@ export function AmmaPhone() {
     try {
       const fd = new FormData();
       fd.append("audio", blob, filename);
-      fd.append("title", storyTitle.trim() || "Amma's Evening Story for Aarav");
+      fd.append("title", storyTitle.trim() === "Amma's Evening Story for Aarav" ? "" : storyTitle.trim());
       fd.append("transcript", transcriptText);
       fd.append("language", lang);
       fd.append("duration_sec", String(Number(durationSec.toFixed(2))));

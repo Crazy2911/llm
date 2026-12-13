@@ -89,6 +89,13 @@ export function MaskVaultPanel() {
             </div>
           </div>
 
+          {result.pii_status && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-200">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {result.pii_status}
+            </div>
+          )}
+
           {result.before_image_b64 && result.after_image_b64 && (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div className="rounded-xl border border-slate-800 bg-slate-950 p-2">

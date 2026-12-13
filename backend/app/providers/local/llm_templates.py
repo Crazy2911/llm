@@ -41,25 +41,29 @@ class LocalLLMProvider(LLMProvider):
             )
 
         if kind == "dual_meal":
-            ingredients = ctx.get("ingredients", ["spinach", "moong dal", "oats", "paneer", "banana", "curd"])
+            ingredients = [str(i).strip() for i in (ctx.get("ingredients") or []) if str(i).strip()]
+            if not ingredients:
+                ingredients = ["Spinach", "Moong Dal", "Paneer", "Curd"]
+            top_items = ", ".join(ingredients[:4])
+            hero = " & ".join(ingredients[:2]) if len(ingredients) >= 2 else ingredients[0]
             return json.dumps(
                 {
-                    "shared_base_meal": "Warm Moong Dal & Spinach Khichdi Bowl with Mild Roasted Cumin",
+                    "shared_base_meal": f"Fresh {hero} Home-Style Bowl (Built from: {top_items})",
                     "grandma_adaptation": {
                         "target": "Savitri Devi (Type 2 Diabetes + Hypertension, Low-Sodium)",
                         "modifications": [
-                            "Use 60% moong dal + 40% steel-cut oats/brown rice for low glycemic index (GI < 50).",
-                            "Zero added table salt; season with lemon, roasted jeera, and fresh coriander.",
-                            "Pair with 1 bowl chilled cucumber curd & 250ml oral hydration water (diuretic support).",
+                            f"Prepare light low-GI portion focusing on {', '.join(ingredients[:3])} with minimal oil.",
+                            "Zero added table salt; season gently with lemon, roasted cumin, and turmeric.",
+                            "Serve alongside 250ml oral hydration water to support blood-pressure & diuretic balance.",
                         ],
-                        "avoided": ["Added salt", "Refined white rice", "Sugary chutney"],
+                        "avoided": ["Added salt", "Refined sugar", "Deep-fried sides"],
                     },
                     "child_adaptation": {
                         "target": "Aarav (Age 7, Grade 2 — PEANUT ALLERGY STRICTLY ENFORCED)",
                         "modifications": [
-                            "Top warm khichdi with golden pan-seared paneer cubes & 1 tsp pure cow ghee for growth protein.",
-                            "Serve alongside sliced banana & roasted pumpkin seeds (100% peanut-free crunch).",
-                            "Shape paneer cubes into star bites to make bedtime dinner fun before 8:30 PM storytime.",
+                            f"Serve kid-friendly warm plate featuring {', '.join(ingredients[:3])} with 1 tsp pure ghee for growth energy.",
+                            "Strictly prepared on a peanut-free counter using verified safe ingredients only.",
+                            "Serve in fun bite-sized portions before 8:30 PM bedtime storytime.",
                         ],
                         "allergen_check": "VERIFIED PEANUT-FREE against Family Knowledge Graph",
                     },

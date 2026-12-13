@@ -13,7 +13,7 @@ from app.cognitive.baseline import (
 from app.cognitive.metrics import compute_speech_metrics, synthesize_word_timestamps
 from app.config import settings
 from app.graph.knowledge_graph import FamilyKnowledgeGraph
-from app.providers.local.imagegen_svg import LocalSvgStorybookProvider
+from app.providers.local.watercolor_themes import WatercolorStorybookProvider
 from app.providers.local.io_providers import LocalBlobProvider
 from app.schemas import (
     AlertItem,
@@ -430,7 +430,7 @@ async def seed_initial_state() -> None:
     baseline = compute_personal_baseline(baseline_metrics)
     app_state.baseline = baseline
 
-    svg_gen = LocalSvgStorybookProvider()
+    art_gen = WatercolorStorybookProvider()
     blob = LocalBlobProvider()
     prior_dicts: list[dict[str, Any]] = []
 
@@ -481,21 +481,22 @@ async def seed_initial_state() -> None:
                 if kg.get_node(ent):
                     kg.add_edge(story_id, ent, "MENTIONS")
 
-            # Generate 3 illustrated SVG panels for Aarav's Bedtime Storybook shelf
+            # Generate 3 illustrated watercolor panels for Aarav's Bedtime Storybook shelf
             sentences = [s.strip() for s in item["transcript"].split(".") if s.strip()]
             panels: list[StorybookPanel] = []
             for idx in range(3):
                 cap = sentences[idx] if idx < len(sentences) else item["title"]
-                svg_bytes, ext = await svg_gen.generate_panel(
+                panel_bytes, ext = await art_gen.generate_panel(
                     title=item["title"],
                     caption=cap,
                     scene_prompt=item["transcript"],
                     panel_index=idx + 1,
                 )
+                ctype = "image/png" if ext == "png" else "image/jpeg"
                 url = await blob.save_blob(
                     f"storybooks/{item['session_id']}_panel_{idx + 1}.{ext}",
-                    svg_bytes,
-                    "image/svg+xml",
+                    panel_bytes,
+                    ctype,
                 )
                 panels.append(
                     StorybookPanel(

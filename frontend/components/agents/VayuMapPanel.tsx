@@ -44,10 +44,15 @@ export default function VayuMapPanel() {
       const map = L.map(mapContainerRef.current).setView([parent.lat, parent.lon], 6);
       mapInstanceRef.current = map;
 
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-        attribution: "&copy; OpenStreetMap &copy; CARTO",
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors",
         maxZoom: 18,
       }).addTo(map);
+      // Apply clean CSS dark-mode filter directly to OpenStreetMap tile pane (zero CARTO API key watermark!)
+      const tilePane = map.getPane("tilePane");
+      if (tilePane) {
+        tilePane.style.filter = "invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)";
+      }
 
       // Parent marker (Vijayawada)
       L.circleMarker([parent.lat, parent.lon], {

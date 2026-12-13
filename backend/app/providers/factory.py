@@ -14,7 +14,7 @@ from app.providers.base import (
     StoreProvider,
     TTSProvider,
 )
-from app.providers.local.imagegen_svg import LocalSvgStorybookProvider
+from app.providers.local.watercolor_themes import WatercolorStorybookProvider
 from app.providers.local.io_providers import (
     LocalBlobProvider,
     LocalNotifyProvider,
@@ -52,7 +52,7 @@ def build_providers() -> ProviderBundle:
     local_blob = LocalBlobProvider()
     bundle = ProviderBundle(
         llm=LocalLLMProvider(),
-        image_gen=LocalSvgStorybookProvider(),
+        image_gen=WatercolorStorybookProvider(),
         stt=LocalSTTProvider(),
         tts=LocalTTSProvider(),
         ocr=LocalOCRProvider(),

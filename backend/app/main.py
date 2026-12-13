@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.events import event_bus
 from app.graph.seed import seed_initial_state
-from app.routers import agents, dominoes, events, family, graph, media, system, voice
+from app.routers import agents, auth, dominoes, events, family, graph, media, system, voice
 from app.schemas import Severity
 
 
@@ -50,6 +50,7 @@ async def root_health():
     return {"status": "ok"}
 
 
+app.include_router(auth.router)
 app.include_router(events.router)
 app.include_router(graph.router)
 app.include_router(family.router)

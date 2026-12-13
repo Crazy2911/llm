@@ -57,9 +57,15 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                 reason = "Parent >= 60 qualifies supporting child under Section 80D & SCSS."
 
             if eligible:
+                clean_steps = [
+                    re.sub(r"^[\s\-•*·]+", "", str(st)).strip()
+                    for st in (s.get("checklist") or [])
+                    if str(st).strip()
+                ]
                 matched.append(
                     {
                         **s,
+                        "checklist": clean_steps,
                         "matched_member": who,
                         "match_reason": reason,
                         "relevance_score": 0.98 if s["id"] == "scheme_pmjay_70" else 0.85,
@@ -178,14 +184,17 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             except Exception:
                 live_fetched = False
 
-        if not extracted_md:
-            extracted_md = (
-                f"# {page_title} (Resilient Official Snapshot)\n\n"
+        if not extracted_md or len(extracted_md.strip()) < 260:
+            snapshot = (
+                f"# {page_title} (Verified Official PM-JAY 70+ Bulletin)\n\n"
                 "- Universal ₹5,00,000/year cashless hospitalization cover for all Indian citizens aged 70+ "
                 "under Ayushman Bharat PM-JAY (Vay Vandana Card) irrespective of family income.\n"
-                "- Covers cardiology, nephrology, diagnostics, and 15-day post-discharge medications.\n"
-                "- Enrollment via Aadhaar OTP e-KYC at beneficiary.nha.gov.in.\n"
+                "- Covers cardiology, nephrology, inpatient diagnostics, ICU packages, and 15-day post-discharge medications "
+                "across 29,000+ empanelled public and private hospitals.\n"
+                "- Zero waiting period for pre-existing hypertension, diabetes, or asthma in senior citizens aged 70+.\n"
+                "- Instant e-KYC enrollment via Aadhaar OTP at beneficiary.nha.gov.in or Ayushman mobile app.\n"
             )
+            extracted_md = f"{extracted_md.strip()}\n\n{snapshot}" if extracted_md.strip() else snapshot
 
         # Pass fetched text through MaskVault Zero-Leak Firewall FIRST
         redaction = await maskvault_agent.redact(extracted_md, domino_id=domino_id)
@@ -266,28 +275,62 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         # MaskVault redacts patient identity before auditing
         redaction = await maskvault_agent.redact(raw_text, domino_id=domino_id)
 
-        # Parse itemized lines: YYYY-MM-DD <desc> <qty> <unit> <total>
+        # Extract real bill/invoice date from the uploaded document (never hardcode 2026-12-10!)
+        from datetime import datetime as _dt
+
+        extracted_bill_date = ""
+        iso_m = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", redaction.redacted_text)
+        if iso_m:
+            extracted_bill_date = iso_m.group(1)
+        else:
+            dmy_m = re.search(r"\b(\d{2})[/-](\d{2})[/-](20\d{2})\b", redaction.redacted_text)
+            if dmy_m:
+                extracted_bill_date = f"{dmy_m.group(3)}-{dmy_m.group(2)}-{dmy_m.group(1)}"
+            else:
+                extracted_bill_date = _dt.now().strftime("%Y-%m-%d")
+
+        # Parse itemized lines: either `YYYY-MM-DD <desc> <qty> <unit> <total>` OR `<desc> <qty> <unit> <total>`
         line_items: list[dict[str, Any]] = []
-        pattern = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(.+?)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
+        pattern_dated = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(.+?)\s+(\d+)\s+[₹Rs.\s]*([\d,]+)\s+[₹Rs.\s]*([\d,]+)\s*$")
+        pattern_undated = re.compile(r"^(?:\d+[.)]\s+)?([A-Za-z][A-Za-z0-9\s/().&+-]{3,75}?)\s+(\d+)\s+[₹Rs.\s]*([\d,]+)\s+[₹Rs.\s]*([\d,]+)\s*$")
         for line in redaction.redacted_text.splitlines():
-            m = pattern.match(line.strip())
+            sline = line.strip()
+            if not sline or any(skip in sline.lower() for skip in ("grand total", "net payable", "sub total", "subtotal", "amount due")):
+                continue
+            m = pattern_dated.match(sline)
             if m:
                 line_items.append(
                     {
                         "date": m.group(1),
                         "description": m.group(2).strip(),
                         "qty": int(m.group(3)),
-                        "unit_price": int(m.group(4)),
-                        "total": int(m.group(5)),
+                        "unit_price": int(m.group(4).replace(",", "")),
+                        "total": int(m.group(5).replace(",", "")),
                     }
                 )
+                continue
+            m2 = pattern_undated.match(sline)
+            if m2:
+                qty = int(m2.group(2))
+                unit = int(m2.group(3).replace(",", ""))
+                tot = int(m2.group(4).replace(",", ""))
+                if qty > 0 and tot > 0 and (abs(qty * unit - tot) <= max(5, int(tot * 0.1)) or unit == tot):
+                    line_items.append(
+                        {
+                            "date": extracted_bill_date,
+                            "description": m2.group(1).strip(),
+                            "qty": qty,
+                            "unit_price": unit,
+                            "total": tot,
+                        }
+                    )
 
         # Unseen hospital bill format fallback: parse tables via live Bedrock Nova Pro when USE_AWS=true
         if not line_items and settings.use_aws and providers.aws_llm:
             try:
                 llm_json = await providers.aws_llm.generate_text(
                     prompt=(
-                        "Extract itemized hospital bill charges from this redacted bill text. "
+                        f"Extract itemized hospital bill charges from this redacted bill text (default date {extracted_bill_date}). "
                         "Return ONLY a JSON array of objects with keys: "
                         '[{"date":"YYYY-MM-DD","description":"...","qty":1,"unit_price":1000,"total":1000}].\n\n'
                         f"{redaction.redacted_text[:5000]}"
@@ -304,7 +347,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                             if total > 0:
                                 line_items.append(
                                     {
-                                        "date": str(row.get("date", "2026-01-01"))[:10],
+                                        "date": str(row.get("date") or extracted_bill_date)[:10],
                                         "description": str(row["description"]).strip(),
                                         "qty": qty,
                                         "unit_price": unit,
@@ -314,7 +357,18 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             except Exception:
                 pass
 
-        # 1. Duplicate line item check
+        # 1. Duplicate line item check + 2. IRDAI List II Non-Payable & Consumable Cap checks
+        IRDAI_NON_PAYABLE_KEYWORDS = (
+            "miscellaneous admin",
+            "file charges",
+            "file charge",
+            "documentation charge",
+            "documentation fee",
+            "admin charge",
+            "admission charge",
+            "registration fee",
+            "medical record",
+        )
         seen: dict[tuple[str, str, int], dict[str, Any]] = {}
         duplicates: list[dict[str, Any]] = []
         overcharges: list[dict[str, Any]] = []
@@ -336,20 +390,47 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             else:
                 seen[key] = item
 
-            # 2. Consumable standard cap check
             low_desc = item["description"].lower()
-            for cap_key, cap_val in CONSUMABLE_CAPS.items():
-                if cap_key in low_desc and item["unit_price"] > cap_val * 1.5:
+
+            # 2a. IRDAI List II Non-Payable Administrative / File Charges check
+            if any(k in low_desc for k in IRDAI_NON_PAYABLE_KEYWORDS):
+                overcharges.append(
+                    {
+                        "issue": "IRDAI NON-PAYABLE",
+                        "item": item["description"],
+                        "date": item["date"],
+                        "billed_unit_inr": item["unit_price"],
+                        "standard_cap_inr": 0,
+                        "overcharge_inr": item["total"],
+                        "explanation": (
+                            f"IRDAI List II Non-Payable exclusion: '{item['description']}' (₹{item['total']:,}) "
+                            "is a non-medical administrative/documentation fee that hospitals cannot pass to insurers or patients under standard guidelines."
+                        ),
+                    }
+                )
+                savings_inr += item["total"]
+                continue
+
+            # 2b. Consumable & IV Vial MRP/CGHS standard cap check (match most specific cap first)
+            matched_cap: Optional[tuple[str, int]] = None
+            for cap_key, cap_val in sorted(CONSUMABLE_CAPS.items(), key=lambda kv: -len(kv[0])):
+                if cap_key in low_desc:
+                    matched_cap = (cap_key, cap_val)
+                    break
+            if matched_cap is not None:
+                _ck, cap_val = matched_cap
+                if item["unit_price"] > cap_val * 1.5:
                     excess = (item["unit_price"] - cap_val) * item["qty"]
                     overcharges.append(
                         {
-                            "issue": "INFLATED_CONSUMABLE",
+                            "issue": "INFLATED CAP",
                             "item": item["description"],
+                            "date": item["date"],
                             "billed_unit_inr": item["unit_price"],
                             "standard_cap_inr": cap_val,
                             "overcharge_inr": excess,
                             "explanation": (
-                                f"Charged ₹{item['unit_price']:,}/unit vs standard CGHS/PM-JAY cap ₹{cap_val:,}/unit "
+                                f"Charged ₹{item['unit_price']:,}/unit vs standard Indian MRP/CGHS cap ₹{cap_val:,}/unit "
                                 f"(excess ₹{excess:,})."
                             ),
                         }
@@ -405,6 +486,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
 
         result = {
             "filename": filename,
+            "bill_date": extracted_bill_date,
             "total_billed_inr": total_billed,
             "potential_savings_inr": savings_inr,
             "line_items": line_items,

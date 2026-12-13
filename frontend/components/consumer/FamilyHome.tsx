@@ -21,7 +21,7 @@ import {
   Sparkles,
   UtensilsCrossed,
 } from "lucide-react";
-import { mediaUrl } from "@/lib/api";
+import { apiPost, mediaUrl } from "@/lib/api";
 import { AgentModalKey, useKutumbStore } from "@/lib/store";
 
 const ACTION_CARDS: Array<{
@@ -150,8 +150,27 @@ export function FamilyHome() {
   const setPersona = useKutumbStore((s) => s.setPersona);
   const toggleFocusMode = useKutumbStore((s) => s.toggleFocusMode);
   const triggerDomino = useKutumbStore((s) => s.triggerDomino);
+  const refreshAll = useKutumbStore((s) => s.refreshAll);
+  const kathaHistory = useKutumbStore((s) => s.kathaHistory);
   const runningDomino = useKutumbStore((s) => s.runningDomino);
   const [scenariosOpen, setScenariosOpen] = useState(true);
+  const [simulatingDrift, setSimulatingDrift] = useState(false);
+
+  const latestAssessment =
+    kathaHistory?.assessments && kathaHistory.assessments.length > 0
+      ? kathaHistory.assessments[kathaHistory.assessments.length - 1]
+      : null;
+
+  const handleSimulate14DayDrift = async () => {
+    setSimulatingDrift(true);
+    try {
+      await apiPost("/api/kathapulse/stage-cliff");
+      await refreshAll();
+      setActiveAgentModal("kathapulse");
+    } finally {
+      setSimulatingDrift(false);
+    }
+  };
 
   const hero = humanizeHeadline(triage.level, triage.headline);
   const latestBriefAlert = alerts.find((a) => a.action_url);
@@ -282,21 +301,34 @@ export function FamilyHome() {
             <span className="text-xs font-semibold text-[#2E7D5B]">/aarav →</span>
           </Link>
 
-          <button
-            onClick={() => setActiveAgentModal("kathapulse")}
-            className="flex items-center justify-between rounded-2xl border border-[#ECE7DF] bg-white/90 px-4 py-3 text-left transition hover:border-[#2E7D5B]/40"
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-[#2E7D5B]">
-                <Heart className="h-4 w-4" />
+          <div className="flex flex-col justify-between gap-2 rounded-2xl border border-[#ECE7DF] bg-white/90 px-4 py-3 text-left transition hover:border-[#2E7D5B]/40">
+            <button
+              onClick={() => setActiveAgentModal("kathapulse")}
+              className="flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-[#2E7D5B]">
+                  <Heart className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-[#1F2937]">Speech Cadence Monitor</div>
+                  <div className="text-[11px] text-[#6B7280]">
+                    {latestAssessment?.clinical_status_label || "Speech Cadence Stable (Within Personal Baseline)"}
+                  </div>
+                </div>
               </div>
-              <div>
-                <div className="text-xs font-bold text-[#1F2937]">Voice & Memory Wellness</div>
-                <div className="text-[11px] text-[#6B7280]">6-month personal check-in log</div>
-              </div>
-            </div>
-            <span className="text-xs font-semibold text-[#2E7D5B]">View →</span>
-          </button>
+              <span className="text-xs font-semibold text-[#2E7D5B]">View →</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSimulate14DayDrift}
+              disabled={simulatingDrift}
+              data-testid="parent-simulate-14day-drift-btn"
+              className="w-full rounded-xl border border-[#D97706]/35 bg-amber-50/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#B45309] transition hover:bg-amber-100 disabled:opacity-60"
+            >
+              {simulatingDrift ? "Running 14-Day Drift Demo..." : "Simulate 14-Day Speech Drift"}
+            </button>
+          </div>
         </div>
       </section>
 

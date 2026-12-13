@@ -16,6 +16,8 @@ export function KavachPanel() {
   const [micNote, setMicNote] = useState("");
   const mrRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const micRecRef = useRef<any>(null);
+  const liveMicTranscriptRef = useRef<string>("");
   const chunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
@@ -61,6 +63,9 @@ export function KavachPanel() {
   const toggleLiveMic = async () => {
     if (recordingMic) {
       setRecordingMic(false);
+      try {
+        micRecRef.current?.stop();
+      } catch {}
       mrRef.current?.stop();
       return;
     }
@@ -68,12 +73,42 @@ export function KavachPanel() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
+      liveMicTranscriptRef.current = "";
+
+      // Capture real live SpeechRecognition transcript (NEVER send hardcoded CBI script during live mic!)
+      const SpeechRec =
+        typeof window !== "undefined"
+          ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+          : null;
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.lang = "en-IN";
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.onresult = (ev: any) => {
+            const full = Array.from(ev.results)
+              .map((r: any) => r[0]?.transcript || "")
+              .join(" ")
+              .trim();
+            if (full) liveMicTranscriptRef.current = full;
+          };
+          rec.start();
+          micRecRef.current = rec;
+        } catch {
+          micRecRef.current = null;
+        }
+      }
+
       const mr = new MediaRecorder(stream);
       mrRef.current = mr;
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.onstop = async () => {
+        try {
+          micRecRef.current?.stop();
+        } catch {}
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
         setBusy(true);
@@ -81,7 +116,8 @@ export function KavachPanel() {
           const fd = new FormData();
           fd.append("audio", blob, "live_call.webm");
           fd.append("use_sample", "false");
-          fd.append("transcript", transcript);
+          // Strictly pass actual spoken transcript (empty triggers Cloudflare Whisper fallback on backend)
+          fd.append("transcript", liveMicTranscriptRef.current.trim());
           const res = await apiPostForm<any>("/api/kavach/analyze", fd);
           setResult(res);
           await refreshAll();
@@ -91,7 +127,7 @@ export function KavachPanel() {
       };
       mr.start();
       setRecordingMic(true);
-      setMicNote("Recording live call audio for SciPy spectral spoof analysis...");
+      setMicNote("Recording live call audio — decoding to 16 kHz PCM + real speech transcription...");
     } catch {
       setMicNote("Microphone unavailable — upload a .wav/.mp3/.webm clip or use Simulate Scam Call.");
     }
@@ -151,12 +187,22 @@ export function KavachPanel() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-base font-extrabold text-white">
-                <AlertTriangle className="h-5 w-5 text-rose-400" />
+                <AlertTriangle className={`h-5 w-5 ${result.is_scam_blocked ? "text-rose-400" : "text-emerald-400"}`} />
                 {result.is_scam_blocked
                   ? "SCAM CALL BLOCKED — SIREN SENT TO AMMA'S PHONE"
-                  : "Call Appears Safe"}
+                  : result.combined_risk < 25
+                  ? "Low Risk / Safe — Natural Human Voice"
+                  : "Moderate Caution — Review Call"}
               </div>
-              <span className="rounded-lg bg-rose-500 px-2.5 py-1 font-mono text-xs font-bold text-white">
+              <span
+                className={`rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-white ${
+                  result.is_scam_blocked
+                    ? "bg-rose-500"
+                    : result.combined_risk < 25
+                    ? "bg-emerald-600"
+                    : "bg-amber-500"
+                }`}
+              >
                 Combined Risk: {result.combined_risk}%
               </span>
             </div>

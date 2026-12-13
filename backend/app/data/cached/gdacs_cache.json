@@ -3,13 +3,13 @@
     {
       "event_id": "GDACS-TC-BAY-2026",
       "event_type": "TC",
-      "event_name": "Bay of Bengal Depression / Coastal Heat-Cyclone Watch",
+      "event_name": "Bay of Bengal Depression / Coastal Wind Watch",
       "alert_level": "Orange",
       "country": "India",
       "lat": 16.18,
       "lon": 81.13,
       "distance_km": 63.4,
-      "description": "Coastal Andhra Pradesh heatwave & gusty wind advisory near Krishna district.",
+      "description": "Coastal Andhra Pradesh gusty wind & squall watch near Krishna district.",
       "from_date": "2026-12-10",
       "source": "GDACS (cached)"
     },

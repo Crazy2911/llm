@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertOctagon, Camera, CameraOff, Dumbbell, FileDown, ShieldCheck } from "lucide-react";
+import { Activity, AlertOctagon, Box, Camera, CameraOff, Dumbbell, FileDown, ShieldCheck } from "lucide-react";
 import { apiGet, apiPost, mediaUrl } from "@/lib/api";
 import { FallDetectorState } from "@/lib/pose/fallDetector";
 import { PostureTracker } from "@/lib/pose/posture";
 import { useKutumbStore } from "@/lib/store";
 import { speakBrowserText } from "@/lib/tts";
+import { HouseRescueTwin } from "@/components/vision/HouseRescueTwin";
+import { EdgePoseSimulator } from "@/components/vision/EdgePoseSimulator";
 
 const POSE_CONNECTIONS: Array<[number, number]> = [
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
@@ -23,6 +25,7 @@ export default function VisionGuardPanel() {
   const fallDetectorRef = useRef(new FallDetectorState());
   const postureRef = useRef(new PostureTracker());
 
+  const [visionTab, setVisionTab] = useState<"twin" | "pose_sim" | "webcam">("twin");
   const [mode, setMode] = useState<"fall_watch" | "posture">("fall_watch");
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -289,8 +292,102 @@ export default function VisionGuardPanel() {
     await refreshAll();
   };
 
+  const triggerSimulatorFallAlert = async (info: {
+    room: string;
+    torsoAngleDeg: number;
+    stillnessSec: number;
+    source: string;
+  }) => {
+    setBusy(true);
+    try {
+      const res = await apiPost<any>("/api/vision/event", {
+        mode: "fall_watch",
+        event_type: "possible_fall",
+        torso_angle_deg: info.torsoAngleDeg,
+        bbox_aspect_ratio: 1.64,
+        hip_velocity: 2.4,
+        stillness_sec: info.stillnessSec,
+        simulated: true,
+      });
+      setVisionState(res);
+      setStatusMsg(`${info.source}: POSSIBLE FALL DETECTED (${info.room}) — SOS / SNS Red Alert wired!`);
+      speakBrowserText(
+        "Amma, are you okay? Say yes or tap I'm fine, or I will call Rahul in 10 seconds.",
+        "en-IN"
+      );
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {/* 3-Tab VisionGuard Command Bar: 3D Kanuru Rescue Twin | Edge Pose AI Simulator | Live MediaPipe Webcam */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              setVisionTab("twin");
+            }}
+            data-testid="vision-tab-twin"
+            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              visionTab === "twin"
+                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                : "text-slate-400 hover:text-white border border-transparent"
+            }`}
+          >
+            <Box className="h-3.5 w-3.5" />
+            3D Kanuru House Rescue Twin
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              setVisionTab("pose_sim");
+            }}
+            data-testid="vision-tab-pose"
+            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              visionTab === "pose_sim"
+                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                : "text-slate-400 hover:text-white border border-transparent"
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Edge Pose AI Simulator
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisionTab("webcam")}
+            data-testid="vision-tab-webcam"
+            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              visionTab === "webcam"
+                ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
+                : "text-slate-400 hover:text-white border border-transparent"
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Start Live MediaPipe Webcam
+          </button>
+        </div>
+      </div>
+
+      {visionTab === "twin" && (
+        <div className="rounded-2xl border border-slate-800 bg-[#0b1120] p-3 text-slate-100">
+          <HouseRescueTwin onFallAlertDispatch={triggerSimulatorFallAlert} />
+        </div>
+      )}
+
+      {visionTab === "pose_sim" && (
+        <div className="rounded-2xl border border-slate-800 bg-[#0b1120] p-3 text-slate-100">
+          <EdgePoseSimulator onFallAlertDispatch={triggerSimulatorFallAlert} />
+        </div>
+      )}
+
+      {visionTab === "webcam" && (
+        <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 p-1">
           <button
@@ -392,6 +489,8 @@ export default function VisionGuardPanel() {
           </div>
         </div>
       </div>
+        </div>
+      )}
 
       {visionState?.status === "welfare_check_pending" && (
         <div

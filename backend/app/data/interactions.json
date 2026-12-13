@@ -41,12 +41,17 @@
   ],
   "consumable_caps_inr": {
     "ppe kit": 800,
+    "surgical gloves": 150,
     "gloves": 150,
+    "cotton pack": 150,
     "syringe": 120,
     "pulse oximeter probe": 1200,
     "ecg leads": 600,
     "hand sanitizer": 250,
     "iv cannula": 350,
-    "dressing kit": 500
+    "dressing kit": 500,
+    "paracetamol 500mg iv vial": 200,
+    "paracetamol iv": 200,
+    "iv vial": 200
   }
 }

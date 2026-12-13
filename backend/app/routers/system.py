@@ -248,6 +248,7 @@ async def cinema_generate_movie(body: CinemaGenerateRequest):
                 luma_clips=luma_paths,
                 mode=body.mode,
                 target_duration_sec=book.audio_duration_sec or (9.0 if body.duration == "9s" else 6.5),
+                transcript=book.narration_text,
             )
             book.movie_url = res["movie_url"]
             book.movie_mode = body.mode
