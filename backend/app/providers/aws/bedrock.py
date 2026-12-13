@@ -174,14 +174,16 @@ class AwsBedrockLLMProvider(LLMProvider):
 
 class AwsStabilityImageProvider(ImageGenProvider):
     """
-    Stability AI via Amazon Bedrock (`stability.stable-image-core-v1:1`, fallback `stability.sd3-5-large-v1:0`).
-    Replaces retired Amazon Nova Canvas (retired Sep 30, 2026) with disk hash caching.
+    Primary Amazon Bedrock Storybook Illustration Generator:
+      1. Amazon Titan Image Generator v2 (`amazon.titan-image-generator-v2:0`) at 1024x576
+      2. Secondary Bedrock fallback: Stability AI (`stability.stable-image-core-v1:1`)
+      Logs exact exceptions whenever any image provider fails so errors are never hidden.
     """
 
-    tool_label = "AWS Bedrock Stability Image Core"
+    tool_label = "AWS Bedrock Titan Image Generator v2"
 
     def __init__(self) -> None:
-        self._cache_dir = STATE_DIR / "stability_image_cache"
+        self._cache_dir = STATE_DIR / "storybook_image_cache"
         self._cache_dir.mkdir(parents=True, exist_ok=True)
 
     async def generate_panel(
@@ -191,25 +193,69 @@ class AwsStabilityImageProvider(ImageGenProvider):
         scene_prompt: str,
         panel_index: int,
     ) -> tuple[bytes, str]:
-        cache_key = hashlib.sha256(f"{title}|{caption}|{panel_index}".encode()).hexdigest()[:16]
+        import logging
+
+        logger = logging.getLogger("kutumbos.imagegen")
+        cache_key = hashlib.sha256(f"titanv2|{title}|{caption}|{scene_prompt[:180]}|{panel_index}".encode()).hexdigest()[:16]
         cached_path = self._cache_dir / f"{cache_key}.png"
-        if cached_path.exists():
+        if cached_path.exists() and cached_path.stat().st_size > 2048:
             return cached_path.read_bytes(), "png"
 
         def _call() -> bytes:
             client = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
+            clean_prompt = (
+                f"Crisp hand-painted children's picture book illustration, rich colors, sharp details: "
+                f"{scene_prompt[:420]}"
+            )
+            last_exc: Exception | None = None
+
+            # 1. Primary: Amazon Titan Image Generator v2 (`amazon.titan-image-generator-v2:0`)
+            try:
+                titan_body = json.dumps(
+                    {
+                        "taskType": "TEXT_IMAGE",
+                        "textToImageParams": {
+                            "text": clean_prompt[:512],
+                            "negativeText": "blurry, starfield, dark noise, text, watermark, scary",
+                        },
+                        "imageGenerationConfig": {
+                            "numberOfImages": 1,
+                            "quality": "standard",
+                            "height": 576,
+                            "width": 1024,
+                            "cfgScale": 8.0,
+                            "seed": 42 + panel_index,
+                        },
+                    }
+                )
+                resp = client.invoke_model(
+                    modelId="amazon.titan-image-generator-v2:0",
+                    body=titan_body,
+                    contentType="application/json",
+                    accept="application/json",
+                )
+                payload = json.loads(resp["body"].read())
+                imgs = payload.get("images") or []
+                if imgs:
+                    raw = base64.b64decode(imgs[0])
+                    cached_path.write_bytes(raw)
+                    track_aws_cost(0.008)
+                    return raw
+            except Exception as exc:
+                logger.warning("Bedrock amazon.titan-image-generator-v2:0 failed for '%s': %s", title, exc)
+                last_exc = exc
+
+            # 2. Secondary Bedrock fallback: Stability AI
             body = json.dumps(
                 {
-                    "prompt": scene_prompt[:500],
-                    "negative_prompt": "scary, dark horror, text watermark, blurry distortion",
+                    "prompt": clean_prompt[:500],
+                    "negative_prompt": "blurry, starfield, scary, dark horror, text watermark",
                     "aspect_ratio": "16:9",
                     "output_format": "png",
                     "seed": 42 + panel_index,
                 }
             )
-            models = (settings.bedrock_image_model_id, settings.bedrock_image_secondary_model_id)
-            last_exc: Exception | None = None
-            for mid in models:
+            for mid in (settings.bedrock_image_model_id, settings.bedrock_image_secondary_model_id):
                 try:
                     resp = client.invoke_model(
                         modelId=mid,
@@ -224,8 +270,9 @@ class AwsStabilityImageProvider(ImageGenProvider):
                     track_aws_cost(0.03)
                     return raw
                 except Exception as exc:
+                    logger.warning("Bedrock %s failed for '%s': %s", mid, title, exc)
                     last_exc = exc
-            raise last_exc or RuntimeError("Stability image generation failed")
+            raise last_exc or RuntimeError("All Bedrock image generation providers failed")
 
         png_bytes = await asyncio.to_thread(_call)
         return png_bytes, "png"

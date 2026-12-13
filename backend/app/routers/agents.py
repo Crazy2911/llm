@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -17,7 +17,9 @@ from app.agents.visionguard import vision_guard_agent
 from app.cognitive.baseline import compute_slow_drift_slope
 from app.config import SAMPLE_DATA_DIR
 from app.graph.seed import app_state
+from app.routers.auth import is_non_demo_session, resolve_request_profile
 from app.schemas import VisionEventRequest, WelfareResponseRequest, WordTimestamp
+from app.session_store import get_isolated_state, save_isolated_state
 
 router = APIRouter(prefix="/api", tags=["agents"])
 
@@ -96,7 +98,18 @@ async def maskvault_redact_file(file: UploadFile = File(...)):
 # Agent 2: KathaPulse
 # ---------------------------------------------------------------------------
 @router.get("/kathapulse/history")
-async def kathapulse_history():
+async def kathapulse_history(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        return {
+            "baseline": {},
+            "slope_per_month": 0.0,
+            "assessments": iso.get("assessments", []),
+            "forecast": {"points": [], "model": "awaiting_baseline"},
+            "disclaimer": "Non-Diagnostic Longitudinal Screening Support — Share with Qualified Physician.",
+        }
+
     from app.cognitive.forecast import forecast_cognitive_trajectory
 
     return {
@@ -109,7 +122,11 @@ async def kathapulse_history():
 
 
 @router.get("/kathapulse/storybooks")
-async def kathapulse_storybooks():
+async def kathapulse_storybooks(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        return {"storybooks": iso.get("stories", [])}
     return {"storybooks": [b.model_dump() for b in app_state.storybooks]}
 
 
@@ -133,8 +150,9 @@ async def kathapulse_session(body: StorySessionRequest):
 
 @router.post("/kathapulse/story-audio")
 async def kathapulse_story_audio(
+    request: Request,
     audio: UploadFile = File(...),
-    title: str = Form(default="Amma's Recorded Bedtime Story"),
+    title: str = Form(default=""),
     transcript: str = Form(default=""),
     language: str = Form(default="en-IN"),
     duration_sec: Optional[float] = Form(default=None),
@@ -155,7 +173,7 @@ async def kathapulse_story_audio(
         except Exception:
             parsed_words = None
 
-    return await kathapulse_agent.save_story_audio(
+    res = await kathapulse_agent.save_story_audio(
         audio_bytes=raw_bytes,
         filename=audio.filename or "story.webm",
         content_type=audio.content_type or "audio/webm",
@@ -165,6 +183,15 @@ async def kathapulse_story_audio(
         duration_sec=duration_sec,
         words=parsed_words,
     )
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        if res.get("storybook"):
+            iso.setdefault("stories", []).insert(0, res["storybook"])
+        if res.get("assessment"):
+            iso.setdefault("assessments", []).append(res["assessment"])
+        save_isolated_state(prof["user_id"], iso)
+    return res
 
 
 @router.get("/kathapulse/audio/{story_id}")
@@ -215,12 +242,16 @@ async def kathapulse_brief_pdf():
 # Agent 3: DischargeShield
 # ---------------------------------------------------------------------------
 @router.get("/discharge/latest")
-async def discharge_latest():
+async def discharge_latest(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        return {"audit": get_isolated_state(prof).get("last_discharge_audit")}
     return {"audit": app_state.last_discharge_audit}
 
 
 @router.post("/discharge/audit")
 async def discharge_audit(
+    request: Request,
     pdf: Optional[UploadFile] = File(default=None),
     pill_image: Optional[UploadFile] = File(default=None),
     use_sample: bool = Form(default=False),
@@ -237,6 +268,11 @@ async def discharge_audit(
     res = await discharge_shield_agent.audit_discharge(
         pdf_bytes=pdf_bytes, filename=filename, image_bytes=img_bytes
     )
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        iso["last_discharge_audit"] = res.model_dump()
+        save_isolated_state(prof["user_id"], iso)
     return res.model_dump()
 
 
@@ -244,22 +280,33 @@ async def discharge_audit(
 # Agent 4: KavachScam
 # ---------------------------------------------------------------------------
 @router.get("/kavach/latest")
-async def kavach_latest():
+async def kavach_latest(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        return {"result": get_isolated_state(prof).get("last_scam_result")}
     return {"result": app_state.last_scam_result}
 
 
 @router.post("/kavach/analyze")
 async def kavach_analyze(
+    request: Request,
     audio: Optional[UploadFile] = File(default=None),
     transcript: Optional[str] = Form(default=None),
     use_sample: bool = Form(default=True),
+    language: str = Form(default="auto"),
 ):
     audio_bytes = await audio.read() if audio is not None else None
     res = await kavach_scam_agent.analyze_call(
         audio_bytes=audio_bytes,
         transcript=transcript,
         use_sample=use_sample if audio_bytes is None else False,
+        language=language,
     )
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        iso["last_scam_result"] = res.model_dump()
+        save_isolated_state(prof["user_id"], iso)
     return res.model_dump()
 
 
@@ -297,8 +344,24 @@ async def vayu_status(demo_heat_override: bool = False):
 # Agent 7: SarkariHaq & BillAudit
 # ---------------------------------------------------------------------------
 @router.get("/sarkari/schemes")
-async def sarkari_schemes(q: Optional[str] = None):
-    schemes = await sarkari_haq_agent.match_schemes(query=q)
+async def sarkari_schemes(
+    request: Request,
+    q: Optional[str] = None,
+    age: Optional[int] = None,
+    state: Optional[str] = None,
+    role: Optional[str] = None,
+):
+    prof = resolve_request_profile(request)
+    non_demo = is_non_demo_session(prof)
+    members = prof.get("members", []) if (non_demo and prof is not None) else None
+    schemes = await sarkari_haq_agent.match_schemes(
+        query=q,
+        members=members,
+        is_demo=not non_demo,
+        test_age=age,
+        test_state=state,
+        test_role=role,
+    )
     return {"schemes": schemes}
 
 
@@ -320,12 +383,16 @@ async def eval_rag_summary():
 
 
 @router.get("/sarkari/bill-latest")
-async def sarkari_bill_latest():
+async def sarkari_bill_latest(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        return {"bill_audit": get_isolated_state(prof).get("last_bill_audit")}
     return {"bill_audit": app_state.last_bill_audit}
 
 
 @router.post("/sarkari/bill-audit")
 async def sarkari_bill_audit(
+    request: Request,
     bill: Optional[UploadFile] = File(default=None),
     use_sample: bool = Form(default=False),
 ):
@@ -336,22 +403,56 @@ async def sarkari_bill_audit(
         sample = SAMPLE_DATA_DIR / "hospital_bill_sample.pdf"
         pdf_bytes = sample.read_bytes()
         fname = sample.name
-    return await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=pdf_bytes, filename=fname)
+    res = await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=pdf_bytes, filename=fname)
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        iso["last_bill_audit"] = res
+        save_isolated_state(prof["user_id"], iso)
+    return res
 
 
 # ---------------------------------------------------------------------------
 # Agent 8: CareOps & Kitchen
 # ---------------------------------------------------------------------------
 @router.get("/careops/feed")
-async def careops_feed():
+async def careops_feed(request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        return {
+            "is_demo": False,
+            "feed": iso.get("caregiver_feed", []),
+            "kitchen_plan": iso.get("last_kitchen_plan"),
+            "caregivers": prof.get("caregivers", []),
+            "members": prof.get("members", []),
+        }
     return {
+        "is_demo": True,
         "feed": app_state.caregiver_feed,
         "kitchen_plan": app_state.last_kitchen_plan,
+        "caregivers": (prof or {}).get("caregivers", []),
+        "members": (prof or {}).get("members", []),
     }
 
 
 @router.post("/careops/checkin")
-async def careops_checkin(body: CheckinRequest):
+async def careops_checkin(body: CheckinRequest, request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        backups = [c["name"] for c in prof.get("caregivers", []) if c.get("role") == "Backup Neighbor"]
+        entry = await careops_agent.log_caregiver_checkin(
+            actor=body.actor,
+            message=body.message,
+            delay_minutes=body.delay_minutes,
+            is_demo=False,
+            isolated_state=iso,
+            user_id=prof["user_id"],
+            backup_contact_name=backups[0] if backups else None,
+        )
+        return {"entry": entry, "feed": iso.get("caregiver_feed", [])}
+
     entry = await careops_agent.log_caregiver_checkin(
         actor=body.actor, message=body.message, delay_minutes=body.delay_minutes
     )
@@ -359,13 +460,39 @@ async def careops_checkin(body: CheckinRequest):
 
 
 @router.post("/kitchen/plan")
-async def kitchen_plan(body: MealPlanRequest):
-    plan = await careops_agent.generate_dual_meal_plan(ingredients=body.ingredients)
-    return plan
+async def kitchen_plan(body: MealPlanRequest, request: Request):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        return await careops_agent.generate_dual_meal_plan(
+            ingredients=body.ingredients,
+            family_members=prof.get("members", []),
+            is_demo=False,
+            isolated_state=iso,
+            user_id=prof["user_id"],
+        )
+    return await careops_agent.generate_dual_meal_plan(
+        ingredients=body.ingredients,
+        family_members=(prof or {}).get("members"),
+        is_demo=True,
+    )
 
 
 @router.post("/kitchen/scan-fridge")
-async def kitchen_scan_fridge(image: Optional[UploadFile] = File(default=None)):
+async def kitchen_scan_fridge(request: Request, image: Optional[UploadFile] = File(default=None)):
     raw = await image.read() if image is not None else b"sample-fridge"
-    plan = await careops_agent.generate_dual_meal_plan(fridge_image_bytes=raw)
-    return plan
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        iso = get_isolated_state(prof)
+        return await careops_agent.generate_dual_meal_plan(
+            fridge_image_bytes=raw,
+            family_members=prof.get("members", []),
+            is_demo=False,
+            isolated_state=iso,
+            user_id=prof["user_id"],
+        )
+    return await careops_agent.generate_dual_meal_plan(
+        fridge_image_bytes=raw,
+        family_members=(prof or {}).get("members"),
+        is_demo=True,
+    )

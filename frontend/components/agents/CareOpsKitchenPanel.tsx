@@ -1,18 +1,34 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Camera, Clock, ShieldCheck, UtensilsCrossed, Users } from "lucide-react";
-import { apiGet, apiPost, apiPostForm } from "@/lib/api";
+import { Camera, Clock, Edit3, Plus, ShieldCheck, UtensilsCrossed, Users } from "lucide-react";
+import { apiGet, apiPatch, apiPost, apiPostForm } from "@/lib/api";
+import { CaregiverEntry, FamilyMember, updateCachedProfile } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
+import { EditAllergensModal } from "@/components/consumer/EditAllergensModal";
 
 export function CareOpsKitchenPanel() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
+  const isDemo = familyOverview?.is_demo !== false;
+  const members: FamilyMember[] = Array.isArray(familyOverview?.members) ? familyOverview.members : [];
+  const caregivers: CaregiverEntry[] = Array.isArray(familyOverview?.caregivers) ? familyOverview.caregivers : [];
+
   const [feed, setFeed] = useState<any[]>([]);
   const [mealPlan, setMealPlan] = useState<any>(null);
   const [ingredientsText, setIngredientsText] = useState(
-    "Fresh Spinach (Palak), Yellow Moong Dal, Paneer, Steel-cut Oats, Curd, Cucumber, Bananas, Peanut Chutney"
+    isDemo
+      ? "Fresh Spinach (Palak), Yellow Moong Dal, Paneer, Steel-cut Oats, Curd, Cucumber, Bananas, Peanut Chutney"
+      : "Spinach, Moong Dal, Tomatoes, Paneer, Oats, Curd"
   );
   const [busy, setBusy] = useState(false);
+  const [editAllergensOpen, setEditAllergensOpen] = useState(false);
+  const [addingCaregiver, setAddingCaregiver] = useState(false);
+  const [newCgName, setNewCgName] = useState("");
+  const [newCgRole, setNewCgRole] = useState<CaregiverEntry["role"]>("Home Attendant");
+  const [newCgPhone, setNewCgPhone] = useState("");
+  const [logActor, setLogActor] = useState("");
+  const [logMsg, setLogMsg] = useState("");
 
   const loadFeed = async () => {
     const res = await apiGet<{ feed: any[]; kitchen_plan: any }>("/api/careops/feed");
@@ -23,6 +39,46 @@ export function CareOpsKitchenPanel() {
   useEffect(() => {
     loadFeed().catch(() => {});
   }, []);
+
+  const handleAddCaregiver = async () => {
+    if (!newCgName.trim()) return;
+    setBusy(true);
+    try {
+      const nextCaregivers = [
+        ...caregivers,
+        { name: newCgName.trim(), role: newCgRole, phone: newCgPhone.trim() },
+      ].slice(0, 5);
+      const res = await apiPatch<any>("/api/family/members", {
+        members,
+        caregivers: nextCaregivers,
+      });
+      if (res?.profile) updateCachedProfile(res.profile);
+      setNewCgName("");
+      setNewCgPhone("");
+      setAddingCaregiver(false);
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualCheckin = async () => {
+    const actor = logActor.trim() || caregivers[0]?.name || "Household Caregiver";
+    const msg = logMsg.trim() || "Evening care check-in completed safely.";
+    setBusy(true);
+    try {
+      const res = await apiPost<any>("/api/careops/checkin", {
+        actor,
+        message: msg,
+        delay_minutes: 0,
+      });
+      setFeed(res.feed || []);
+      setLogMsg("");
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const simulateDelay = async () => {
     setBusy(true);
@@ -77,17 +133,126 @@ export function CareOpsKitchenPanel() {
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-orange-300">
             <Users className="h-4 w-4" />
-            CareOps — Human-in-the-Loop Caregiver Audit (Zero-Noise AMBER Routing)
+            CareOps — Caregiver Audit &amp; Household Help
           </div>
-          <button
-            onClick={simulateDelay}
-            disabled={busy}
-            className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
-          >
-            <Clock className="h-3.5 w-3.5" />
-            Simulate 22m Pickup Delay → Neighbor Handoff
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditAllergensOpen(true)}
+              data-testid="agent8-edit-allergens-btn"
+              className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              Edit Allergens &amp; Diet
+            </button>
+            {isDemo ? (
+              <button
+                onClick={simulateDelay}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Simulate 22m Pickup Delay → Neighbor Handoff
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddingCaregiver(!addingCaregiver)}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Caregiver / Backup Contact
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Non-Demo Caregivers List + Log Care Check-In */}
+        {!isDemo && (
+          <div className="mb-3 space-y-2.5 text-xs">
+            {addingCaregiver && (
+              <div className="grid grid-cols-1 gap-2 rounded-xl border border-emerald-500/40 bg-slate-900/90 p-3 sm:grid-cols-4">
+                <input
+                  value={newCgName}
+                  onChange={(e) => setNewCgName(e.target.value)}
+                  placeholder="Contact Name"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+                <select
+                  value={newCgRole}
+                  onChange={(e) => setNewCgRole(e.target.value as CaregiverEntry["role"])}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                >
+                  <option value="Home Attendant">Home Attendant</option>
+                  <option value="Cook">Cook</option>
+                  <option value="School Van / Driver">School Van / Driver</option>
+                  <option value="Backup Neighbor">Backup Neighbor</option>
+                </select>
+                <input
+                  value={newCgPhone}
+                  onChange={(e) => setNewCgPhone(e.target.value)}
+                  placeholder="Phone"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCaregiver}
+                  disabled={busy}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
+                >
+                  Save Contact
+                </button>
+              </div>
+            )}
+
+            {caregivers.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/60 p-4 text-center text-slate-400">
+                No caregivers or backup contacts added yet — click <strong className="text-slate-200">Add Caregiver / Backup Contact</strong> above to configure your household help.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {caregivers.map((cg, i) => (
+                    <span
+                      key={i}
+                      className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-semibold text-slate-200"
+                    >
+                      {cg.name} · <span className="text-emerald-300">{cg.role}</span>
+                      {cg.phone ? ` (${cg.phone})` : ""}
+                    </span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={logActor || caregivers[0]?.name || ""}
+                    onChange={(e) => setLogActor(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    {caregivers.map((cg, i) => (
+                      <option key={i} value={cg.name}>
+                        {cg.name} ({cg.role})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={logMsg}
+                    onChange={(e) => setLogMsg(e.target.value)}
+                    placeholder="Log check-in note (e.g., Morning pills & breakfast given)..."
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleManualCheckin}
+                    disabled={busy}
+                    className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                  >
+                    + Log Care Check-In
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
           {feed.map((item) => (
@@ -116,7 +281,9 @@ export function CareOpsKitchenPanel() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
             <UtensilsCrossed className="h-4 w-4" />
-            Fridge-to-Table Dual-Generation Meal Planner (Grandma T2DM + Aarav Peanut Allergy)
+            {isDemo
+              ? "Fridge-to-Table Dual-Generation Meal Planner (Grandma T2DM + Aarav Peanut Allergy)"
+              : "Fridge-to-Table Family Meal Planner (Using Your Saved Allergens & Conditions)"}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25">
@@ -209,6 +376,12 @@ export function CareOpsKitchenPanel() {
           </div>
         )}
       </div>
+
+      <EditAllergensModal
+        open={editAllergensOpen}
+        onClose={() => setEditAllergensOpen(false)}
+        members={members}
+      />
     </div>
   );
 }

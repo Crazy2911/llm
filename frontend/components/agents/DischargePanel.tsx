@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertOctagon, FileCheck2, Pill, Upload } from "lucide-react";
+import { AlertOctagon, Download, FileCheck2, FileDown, Pill, Upload } from "lucide-react";
 import { apiGet, apiPostForm } from "@/lib/api";
 import { useKutumbStore } from "@/lib/store";
 
@@ -134,6 +134,54 @@ export function DischargePanel() {
                   MaskVault Redacted Preview (PII Blurred)
                 </div>
                 <img src={audit.redaction.after_image_b64} alt="Redacted Rx" className="w-full rounded-lg" />
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid="discharge-download-png-btn"
+                    onClick={() => {
+                      const a = document.createElement("a");
+                      a.href = audit.redaction.after_image_b64;
+                      a.download = "redacted_prescription.png";
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                    }}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Redacted PNG
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="discharge-download-pdf-btn"
+                    onClick={async () => {
+                      const { jsPDF } = await import("jspdf");
+                      const img = new Image();
+                      img.src = audit.redaction.after_image_b64;
+                      await new Promise<void>((res, rej) => {
+                        img.onload = () => res();
+                        img.onerror = () => rej();
+                      });
+                      const doc = new jsPDF({
+                        orientation: img.naturalWidth > img.naturalHeight ? "landscape" : "portrait",
+                        unit: "pt",
+                        format: "a4",
+                      });
+                      const pw = doc.internal.pageSize.getWidth();
+                      const ph = doc.internal.pageSize.getHeight();
+                      const m = 32;
+                      const r = Math.min((pw - m * 2) / img.naturalWidth, (ph - m * 2 - 28) / img.naturalHeight);
+                      doc.setFontSize(11);
+                      doc.text("KutumbOS MaskVault — PII-Redacted Prescription", m, m);
+                      doc.addImage(audit.redaction.after_image_b64, "PNG", m, m + 16, img.naturalWidth * r, img.naturalHeight * r);
+                      doc.save("redacted_prescription.pdf");
+                    }}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-950/60 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/60"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    Download Redacted PDF
+                  </button>
+                </div>
               </div>
             </div>
           )}

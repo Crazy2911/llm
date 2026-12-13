@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, FileSearch, Globe, Landmark, Upload } from "lucide-react";
+import { CheckCircle2, ExternalLink, FileSearch, Globe, Landmark, Search, Upload } from "lucide-react";
 import { apiGet, apiPost, apiPostForm } from "@/lib/api";
+import { INDIAN_STATES } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 
 export function SarkariPanel() {
@@ -11,6 +12,9 @@ export function SarkariPanel() {
   const [billAudit, setBillAudit] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [liveRefreshNote, setLiveRefreshNote] = useState("");
+  const [testAge, setTestAge] = useState<string>("68");
+  const [testState, setTestState] = useState<string>("Andhra Pradesh");
+  const [testRole, setTestRole] = useState<string>("elder");
 
   useEffect(() => {
     apiGet<{ schemes: any[] }>("/api/sarkari/schemes")
@@ -22,6 +26,23 @@ export function SarkariPanel() {
       })
       .catch(() => {});
   }, []);
+
+  const checkAnyAgeEligibility = async () => {
+    setBusy(true);
+    try {
+      const qs = new URLSearchParams();
+      if (testAge.trim()) qs.set("age", testAge.trim());
+      if (testState) qs.set("state", testState);
+      if (testRole) qs.set("role", testRole);
+      const res = await apiGet<{ schemes: any[] }>(`/api/sarkari/schemes?${qs.toString()}`);
+      setSchemes(res.schemes || []);
+      setLiveRefreshNote(
+        `Matched ${(res.schemes || []).length} eligible scheme(s) for Age ${testAge} · ${testRole} · ${testState}.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const auditSampleBill = async () => {
     setBusy(true);
@@ -85,6 +106,55 @@ export function SarkariPanel() {
             Refresh Live Govt Portal
           </button>
         </div>
+
+        {/* Compact 1-Row "Check Any Age / Profile" Live Tester Bar */}
+        <div
+          data-testid="sarkari-age-tester"
+          className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 text-xs"
+        >
+          <span className="font-bold text-teal-300">Check Any Age / Profile:</span>
+          <input
+            type="number"
+            min={0}
+            max={115}
+            value={testAge}
+            onChange={(e) => setTestAge(e.target.value)}
+            placeholder="Age"
+            className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:border-teal-400"
+          />
+          <select
+            value={testState}
+            onChange={(e) => setTestState(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:border-teal-400"
+          >
+            <option value="All India">All India</option>
+            {INDIAN_STATES.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+          <select
+            value={testRole}
+            onChange={(e) => setTestRole(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:border-teal-400"
+          >
+            <option value="elder">Elder / Senior</option>
+            <option value="child">Child / Student</option>
+            <option value="caregiver">Caregiver / Parent</option>
+          </select>
+          <button
+            type="button"
+            onClick={checkAnyAgeEligibility}
+            disabled={busy}
+            data-testid="sarkari-check-eligibility-btn"
+            className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1 text-xs font-bold text-white hover:bg-teal-500 disabled:opacity-50"
+          >
+            <Search className="h-3.5 w-3.5" />
+            Check Eligibility
+          </button>
+        </div>
+
         {liveRefreshNote && (
           <p className="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-1.5 text-[11px] text-emerald-200">
             {liveRefreshNote}

@@ -14,6 +14,7 @@ export function KavachPanel() {
   const [busy, setBusy] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const [micNote, setMicNote] = useState("");
+  const [micLang, setMicLang] = useState<"auto" | "en-IN" | "te-IN" | "hi-IN">("auto");
   const mrRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const micRecRef = useRef<any>(null);
@@ -83,7 +84,7 @@ export function KavachPanel() {
       if (SpeechRec) {
         try {
           const rec = new SpeechRec();
-          rec.lang = "en-IN";
+          rec.lang = micLang === "auto" ? "en-IN" : micLang;
           rec.continuous = true;
           rec.interimResults = true;
           rec.onresult = (ev: any) => {
@@ -116,7 +117,8 @@ export function KavachPanel() {
           const fd = new FormData();
           fd.append("audio", blob, "live_call.webm");
           fd.append("use_sample", "false");
-          // Strictly pass actual spoken transcript (empty triggers Cloudflare Whisper fallback on backend)
+          fd.append("language", micLang);
+          // Strictly pass actual spoken transcript (empty triggers Whisper auto-detect on backend)
           fd.append("transcript", liveMicTranscriptRef.current.trim());
           const res = await apiPostForm<any>("/api/kavach/analyze", fd);
           setResult(res);
@@ -140,6 +142,34 @@ export function KavachPanel() {
           Dual-layer Deepfake Acoustic Spoof Analyzer (SciPy FFT / MFCC / jitter / HF vocoder ratio) + Social Engineering Classifier.
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          {/* Compact Multilingual Pill Selector: Auto / English / తెలుగు / हिन्दी */}
+          <div
+            data-testid="kavach-lang-selector"
+            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]"
+          >
+            {(
+              [
+                ["auto", "Auto"],
+                ["en-IN", "English"],
+                ["te-IN", "తెలుగు"],
+                ["hi-IN", "हिन्दी"],
+              ] as const
+            ).map(([code, lbl]) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setMicLang(code)}
+                className={`rounded-md px-2 py-1 font-bold transition ${
+                  micLang === code
+                    ? "bg-cyan-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
           <button
             onClick={toggleLiveMic}
             disabled={busy}

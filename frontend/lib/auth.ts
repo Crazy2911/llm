@@ -2,15 +2,72 @@
 
 import { API_BASE } from "@/lib/api";
 
+export interface FamilyMember {
+  id: string;
+  role: "elder" | "child";
+  name: string;
+  age: number;
+  gender: "Male" | "Female";
+  city: string;
+  state: string;
+  allergens: string[];
+  conditions: string[];
+  grade?: string | null;
+}
+
+export interface CaregiverEntry {
+  name: string;
+  role: "Home Attendant" | "Cook" | "School Van / Driver" | "Backup Neighbor";
+  phone: string;
+}
+
 export interface AuthProfile {
   user_id: string;
   parent_name: string;
   family_name: string;
   city: string;
+  state: string;
   email: string;
-  members: string[];
   is_demo: boolean;
+  living_arrangement: "co_located" | "remote";
+  members: FamilyMember[];
+  caregivers: CaregiverEntry[];
 }
+
+export const INDIAN_STATES = [
+  "Andhra Pradesh",
+  "Telangana",
+  "Karnataka",
+  "Tamil Nadu",
+  "Maharashtra",
+  "Kerala",
+  "Delhi",
+  "Gujarat",
+  "West Bengal",
+  "Uttar Pradesh",
+  "Rajasthan",
+  "Punjab",
+  "Madhya Pradesh",
+  "Odisha",
+];
+
+export const ALLERGEN_CHIPS = [
+  "Peanuts",
+  "Tree Nuts",
+  "Milk/Dairy",
+  "Eggs",
+  "Wheat/Gluten",
+  "Soy",
+  "Fish",
+  "Shellfish",
+];
+
+export const CONDITION_CHIPS = [
+  "Type 2 Diabetes",
+  "Hypertension",
+  "Mild Asthma",
+  "Kidney / Low-Sodium",
+];
 
 const TOKEN_KEY = "kutumbos_auth_token";
 const PROFILE_KEY = "kutumbos_auth_profile";
@@ -41,6 +98,15 @@ export function setAuthSession(token: string, profile: AuthProfile): void {
     window.localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export function updateCachedProfile(profile: AuthProfile): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore
   }
 }
 

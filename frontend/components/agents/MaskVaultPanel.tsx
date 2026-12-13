@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Lock, ShieldCheck, Upload } from "lucide-react";
+import { Download, FileDown, Lock, ShieldCheck, Upload } from "lucide-react";
 import { apiPost, apiPostForm } from "@/lib/api";
 
 const SAMPLE_PII_TEXT =
@@ -37,6 +37,45 @@ export function MaskVaultPanel() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const downloadRedactedPng = () => {
+    if (!result?.after_image_b64) return;
+    const a = document.createElement("a");
+    a.href = result.after_image_b64;
+    a.download = "redacted_prescription.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const downloadRedactedPdf = async () => {
+    if (!result?.after_image_b64) return;
+    const { jsPDF } = await import("jspdf");
+    const img = new Image();
+    img.src = result.after_image_b64;
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("Image load failed"));
+    });
+    const landscape = img.naturalWidth > img.naturalHeight;
+    const doc = new jsPDF({
+      orientation: landscape ? "landscape" : "portrait",
+      unit: "pt",
+      format: "a4",
+    });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 32;
+    const maxW = pageW - margin * 2;
+    const maxH = pageH - margin * 2 - 28;
+    const ratio = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+    const drawW = img.naturalWidth * ratio;
+    const drawH = img.naturalHeight * ratio;
+    doc.setFontSize(11);
+    doc.text("KutumbOS MaskVault — PII-Redacted Document Copy", margin, margin);
+    doc.addImage(result.after_image_b64, "PNG", margin, margin + 16, drawW, drawH);
+    doc.save("redacted_prescription.pdf");
   };
 
   return (
@@ -117,6 +156,26 @@ export function MaskVaultPanel() {
                   alt="After redaction"
                   className="w-full rounded-lg border border-emerald-500/30"
                 />
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={downloadRedactedPng}
+                    data-testid="download-redacted-png-btn"
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Redacted PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadRedactedPdf}
+                    data-testid="download-redacted-pdf-btn"
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-950/60 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/60"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    Download Redacted PDF
+                  </button>
+                </div>
               </div>
             </div>
           )}

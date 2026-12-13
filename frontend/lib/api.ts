@@ -61,3 +61,13 @@ export async function apiPostForm<T>(path: string, formData: FormData, signal?: 
   });
   return handleJson<T>(res);
 }
+
+export async function apiPatch<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  });
+  return handleJson<T>(res);
+}

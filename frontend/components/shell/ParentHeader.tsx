@@ -50,7 +50,11 @@ export function ParentHeader() {
                 </span>
               </div>
               <p className="text-xs text-[#6B7280]">
-                {profile?.parent_name || "Rahul"} · Quiet circle of care for Amma &amp; Aarav
+                {profile?.is_demo === false
+                  ? `${profile.parent_name} · ${profile.city}${profile.state ? `, ${profile.state}` : ""} (${
+                      profile.living_arrangement === "remote" ? "Remote Care" : "Same Home"
+                    })`
+                  : `${profile?.parent_name || "Rahul"} · Quiet circle of care for Amma & Aarav`}
               </p>
             </div>
           </Link>

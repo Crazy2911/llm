@@ -168,16 +168,11 @@ export function StoryShelf() {
       const vid = videoRefs.current[targetBook.id];
       if (vid) {
         vid.currentTime = 0;
-        // If the MP4 already has Grandma's real voice muxed in (or lullaby), let <video> play audio directly,
-        // and also sync <audio> if separate narration is desired!
         vid.muted = false;
         vid.play().catch(() => {
           vid.muted = true;
           vid.play().catch(() => {});
         });
-      }
-      if (!targetBook.has_real_voice) {
-        speakBrowserText(targetBook.narration_text, targetBook.language || "en-IN");
       }
     }, 120);
   };

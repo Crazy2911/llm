@@ -23,6 +23,127 @@ CONSUMABLE_CAPS: dict[str, int] = json.loads(
 ).get("consumable_caps_inr", {})
 
 
+STATE_SCHEMES: list[dict[str, Any]] = [
+    {
+        "id": "scheme_ap_ntr_bharosa",
+        "title": "Andhra Pradesh NTR Bharosa Senior Citizen Pension",
+        "authority": "Government of Andhra Pradesh",
+        "official_url": "https://sspensions.ap.gov.in",
+        "target_group": "Grandparent",
+        "states": ["andhra pradesh", "ap"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "BPL / Rice Card Eligible Families",
+        "benefit": "₹4,000/month doorstep pension delivered directly to senior citizens aged 60+ across Andhra Pradesh.",
+        "checklist": [
+            "Verify Andhra Pradesh Rice Card & Aadhaar linkage at Village/Ward Sachivalayam.",
+            "Submit age proof (60+) and bank passbook to Sachivalayam Welfare Assistant.",
+            "Receive monthly doorstep pension or Direct Benefit Transfer.",
+        ],
+    },
+    {
+        "id": "scheme_ap_aarogyasri",
+        "title": "Andhra Pradesh Dr. NTR Vaidya Seva (Aarogyasri) Health Cover",
+        "authority": "Government of Andhra Pradesh",
+        "official_url": "https://drntrvaidyaseva.ap.gov.in",
+        "target_group": "All",
+        "states": ["andhra pradesh", "ap"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Annual family income <= ₹5,00,000",
+        "benefit": "Cashless tertiary hospitalization cover up to ₹25,00,000/family across empanelled AP hospitals.",
+        "checklist": [
+            "Check Aarogyasri health card eligibility using Aadhaar or Rice Card.",
+            "Present Aarogyasri card at any network hospital Aarogya Mitra desk for cashless admission.",
+        ],
+    },
+    {
+        "id": "scheme_ka_sandhya_suraksha",
+        "title": "Karnataka Sandhya Suraksha Senior Citizen Pension",
+        "authority": "Government of Karnataka",
+        "official_url": "https://sevasindhu.karnataka.gov.in",
+        "target_group": "Grandparent",
+        "states": ["karnataka", "ka"],
+        "min_age": 65,
+        "max_age": 120,
+        "income_cap": "Annual income <= ₹20,000 (small farmers/unorganized seniors)",
+        "benefit": "Monthly senior pension + KSRTC bus travel concession and subsidized healthcare across Karnataka.",
+        "checklist": [
+            "Apply online at Seva Sindhu portal or nearest Nadakacheri / BangaloreOne center.",
+            "Attach Aadhaar, Karnataka domicile proof, age certificate (65+), and bank details.",
+        ],
+    },
+    {
+        "id": "scheme_ka_vidyasiri",
+        "title": "Karnataka Vidyasiri & Pre-Matric Student Scholarship",
+        "authority": "Government of Karnataka (SSP)",
+        "official_url": "https://ssp.karnataka.gov.in",
+        "target_group": "Child",
+        "states": ["karnataka", "ka"],
+        "min_age": 6,
+        "max_age": 18,
+        "income_cap": "Family income <= ₹2,50,000",
+        "benefit": "Annual school fee reimbursement, uniform grant, and student maintenance stipend via DBT.",
+        "checklist": [
+            "Register student SATS ID & Aadhaar on Karnataka State Scholarship Portal (SSP).",
+            "Upload school bonafide certificate and parent income/caste certificate if applicable.",
+        ],
+    },
+    {
+        "id": "scheme_ts_aasara",
+        "title": "Telangana Cheyutha / Aasara Senior Citizen Pension",
+        "authority": "Government of Telangana",
+        "official_url": "https://www.aasara.telangana.gov.in",
+        "target_group": "Grandparent",
+        "states": ["telangana", "ts", "tg"],
+        "min_age": 57,
+        "max_age": 120,
+        "income_cap": "Eligible white ration card households",
+        "benefit": "Monthly pension support for senior citizens aged 57+ across Telangana.",
+        "checklist": [
+            "Submit application at MeeSeva or Gram Panchayat / Municipal office with Aadhaar & age proof.",
+            "Track sanction status on Telangana Aasara portal.",
+        ],
+    },
+    {
+        "id": "scheme_tn_senior_pension",
+        "title": "Tamil Nadu Old Age Pension & Chief Minister's Comprehensive Health Insurance",
+        "authority": "Government of Tamil Nadu",
+        "official_url": "https://www.cmchistn.com",
+        "target_group": "Grandparent",
+        "states": ["tamil nadu", "tn"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Eligible TN families",
+        "benefit": "₹1,200/month senior pension + ₹5,00,000/year cashless hospital cover under CMCHIS.",
+        "checklist": [
+            "Apply via Tamil Nadu e-Sevai center with Smart Ration Card and Aadhaar.",
+            "Verify hospital empanelment on cmchistn.com for cashless admission.",
+        ],
+    },
+    {
+        "id": "scheme_mh_shravanbal",
+        "title": "Maharashtra Shravanbal Seva Senior Citizen Pension & MJPJAY",
+        "authority": "Government of Maharashtra",
+        "official_url": "https://aaplesarkar.mahaonline.gov.in",
+        "target_group": "Grandparent",
+        "states": ["maharashtra", "mh"],
+        "min_age": 65,
+        "max_age": 120,
+        "income_cap": "Maharashtra domicile seniors 65+",
+        "benefit": "₹1,500/month pension + ₹5,00,000 Mahatma Jyotirao Phule Jan Arogya Yojana cashless cover.",
+        "checklist": [
+            "Apply on Aaple Sarkar portal with Maharashtra domicile & age 65+ certificate.",
+            "Link Aadhaar-seeded bank account for monthly DBT.",
+        ],
+    },
+]
+
+
+def _clean_bullet(step: str) -> str:
+    return re.sub(r"^[\s\-•*·]+", "", str(step)).strip()
+
+
 class SarkariHaqBillAuditAgent(BaseAgent):
     """Agent 7: Government Scheme Matcher (SarkariHaq) + Hospital Bill & Insurance Auditor (BillAudit)."""
 
@@ -32,71 +153,125 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         self,
         query: Optional[str] = None,
         domino_id: Optional[str] = None,
+        members: Optional[list[dict[str, Any]]] = None,
+        is_demo: bool = True,
+        test_age: Optional[int] = None,
+        test_state: Optional[str] = None,
+        test_role: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        savitri = self.kg.get_node("grandparent_savitri") or {"age": 72}
-        aarav = self.kg.get_node("child_aarav") or {"age": 7}
-        schemes = app_state.schemes
-
+        all_schemes = list(app_state.schemes) + STATE_SCHEMES
         matched: list[dict[str, Any]] = []
-        for s in schemes:
-            group = s["target_group"]
-            eligible = False
-            who = ""
-            reason = ""
-            if group == "Grandparent" and savitri.get("age", 72) >= s["min_age"]:
-                eligible = True
-                who = f"Savitri Devi (Age {savitri.get('age', 72)})"
-                reason = f"Age {savitri.get('age', 72)} >= {s['min_age']} threshold in Family Knowledge Graph."
-            elif group == "Child" and s["min_age"] <= aarav.get("age", 7) <= s["max_age"]:
-                eligible = True
-                who = f"Aarav (Age {aarav.get('age', 7)}, Grade 2)"
-                reason = f"Student age {aarav.get('age', 7)} matches Grade 1–10 window."
-            elif group == "Caregiver" and savitri.get("age", 72) >= s["min_age"]:
-                eligible = True
-                who = "Rahul (Supporting Age 72 Senior Parent)"
-                reason = "Parent >= 60 qualifies supporting child under Section 80D & SCSS."
+        seen_ids: set[str] = set()
 
-            if eligible:
-                clean_steps = [
-                    re.sub(r"^[\s\-•*·]+", "", str(st)).strip()
-                    for st in (s.get("checklist") or [])
-                    if str(st).strip()
-                ]
-                matched.append(
+        # Build target profiles strictly from: (1) explicit tester query params, OR (2) logged-in user's members[], OR (3) demo family
+        profiles: list[dict[str, Any]] = []
+        if test_age is not None or test_state or test_role:
+            role_norm = (test_role or ("elder" if (test_age or 65) >= 55 else ("child" if (test_age or 10) <= 18 else "caregiver"))).lower()
+            profiles.append(
+                {
+                    "name": f"Test Profile ({role_norm.title()})",
+                    "role": role_norm,
+                    "age": int(test_age) if test_age is not None else (70 if role_norm == "elder" else (10 if role_norm == "child" else 35)),
+                    "state": (test_state or "All India").strip(),
+                }
+            )
+        elif members is not None:
+            for m in members:
+                profiles.append(
                     {
-                        **s,
-                        "checklist": clean_steps,
-                        "matched_member": who,
-                        "match_reason": reason,
-                        "relevance_score": 0.98 if s["id"] == "scheme_pmjay_70" else 0.85,
+                        "name": m.get("name", "Family Member"),
+                        "role": str(m.get("role", "elder")).lower(),
+                        "age": int(m.get("age", 65)),
+                        "state": str(m.get("state", "")).strip(),
                     }
                 )
+        elif is_demo:
+            savitri = self.kg.get_node("grandparent_savitri") or {"name": "Savitri Devi", "age": 72}
+            aarav = self.kg.get_node("child_aarav") or {"name": "Aarav", "age": 7}
+            profiles = [
+                {"name": savitri.get("name", "Savitri Devi"), "role": "elder", "age": int(savitri.get("age", 72)), "state": "Andhra Pradesh"},
+                {"name": aarav.get("name", "Aarav"), "role": "child", "age": int(aarav.get("age", 7)), "state": "Karnataka"},
+                {"name": "Rahul (Caregiver)", "role": "caregiver", "age": 34, "state": "Karnataka"},
+            ]
 
-        # Dense Vector GraphRAG + Cross-Encoder Rerank + CRAG grading when query provided
+        for s in all_schemes:
+            group = str(s.get("target_group", "Grandparent"))
+            s_states = [st.lower() for st in (s.get("states") or [])]
+            min_age = int(s.get("min_age", 0))
+            max_age = int(s.get("max_age", 120))
+
+            for prof in profiles:
+                p_role = prof["role"]
+                p_age = prof["age"]
+                p_state = prof["state"].lower()
+
+                # State filter (national schemes have empty s_states -> match all states!)
+                if s_states and p_state and p_state != "all india":
+                    if not any(st == p_state or st in p_state or p_state in st for st in s_states):
+                        continue
+                elif s_states and (not p_state or p_state == "all india"):
+                    continue
+
+                eligible = False
+                reason = ""
+                if group == "All" and min_age <= p_age <= max_age:
+                    eligible = True
+                    reason = f"Eligible in {prof['state'] or 'India'} (Age {p_age})."
+                elif group == "Grandparent" and p_role in ("elder", "grandparent", "senior") and min_age <= p_age <= max_age:
+                    eligible = True
+                    reason = f"Age {p_age} meets {min_age}+ senior threshold ({prof['state'] or 'National'})."
+                elif group == "Child" and p_role in ("child", "student") and min_age <= p_age <= max_age:
+                    eligible = True
+                    reason = f"Age {p_age} fits student window ({min_age}–{max_age} yrs, {prof['state'] or 'National'})."
+                elif group == "Caregiver" and (
+                    p_role in ("caregiver", "parent", "adult")
+                    or (p_role in ("elder", "grandparent", "senior") and p_age >= min_age)
+                ):
+                    if p_role in ("caregiver", "parent", "adult") or p_age >= min_age:
+                        eligible = True
+                        reason = f"Eligible supporting caregiver / senior savings rebate ({prof['state'] or 'National'})."
+
+                if eligible and s["id"] not in seen_ids:
+                    seen_ids.add(s["id"])
+                    clean_steps = [_clean_bullet(st) for st in (s.get("checklist") or []) if _clean_bullet(st)]
+                    matched.append(
+                        {
+                            **s,
+                            "checklist": clean_steps,
+                            "matched_member": f"{prof['name']} (Age {p_age}{', ' + prof['state'] if prof['state'] else ''})",
+                            "match_reason": reason,
+                            "relevance_score": 0.98 if s["id"] == "scheme_pmjay_70" else (0.93 if s_states else 0.86),
+                        }
+                    )
+                    break
+
+        # Dense Vector GraphRAG + Cross-Encoder Rerank when running on demo or custom query
         rag_query = query or "Ayushman Bharat 70+ senior hospitalization pension scholarship"
-        crag = await crag_retrieve_and_grade(
-            self.kg,
-            query=rag_query,
-            agent_name=self.name,
-            node_types=["Scheme"],
-            top_k_initial=10,
-            top_n_final=3,
-            domino_id=domino_id,
-        )
-        rerank_map = {r["id"]: r.get("_rerank_score", 0.85) for r in crag.get("results", [])}
-        for m in matched:
-            if m["id"] in rerank_map:
-                m["relevance_score"] = rerank_map[m["id"]]
+        if is_demo or query:
+            crag = await crag_retrieve_and_grade(
+                self.kg,
+                query=rag_query,
+                agent_name=self.name,
+                node_types=["Scheme"],
+                top_k_initial=10,
+                top_n_final=3,
+                domino_id=domino_id,
+            )
+            rerank_map = {r["id"]: r.get("_rerank_score", 0.85) for r in crag.get("results", [])}
+            for m in matched:
+                if m["id"] in rerank_map:
+                    m["relevance_score"] = max(m["relevance_score"], rerank_map[m["id"]])
+            embed_tool = crag.get("embed_tool", "Vector GraphRAG")
+        else:
+            embed_tool = "Dynamic Age & State Eligibility Engine"
+
         matched.sort(key=lambda x: x["relevance_score"], reverse=True)
 
         await self.emit(
-            tool_used=f"SarkariHaq ({crag.get('embed_tool', 'Vector GraphRAG')})",
-            detail=(
-                f"Matched {len(matched)} eligible government schemes via Vector GraphRAG + Reranker "
-                f"(Top: Ayushman Bharat PM-JAY Senior 70+ ₹5L Universal Cover for Savitri Devi)."
-            ),
+            tool_used=f"SarkariHaq ({embed_tool})",
+            detail=f"Matched {len(matched)} eligible government schemes for active family profile.",
             severity=Severity.GREEN,
-            node_ids=["grandparent_savitri", "scheme_pmjay_70", "child_aarav", "caregiver_rahul"],
+            node_ids=["scheme_pmjay_70"] if is_demo else [],
             domino_id=domino_id,
             model_tier="rag:vector+rerank",
         )

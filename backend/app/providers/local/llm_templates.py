@@ -46,26 +46,34 @@ class LocalLLMProvider(LLMProvider):
                 ingredients = ["Spinach", "Moong Dal", "Paneer", "Curd"]
             top_items = ", ".join(ingredients[:4])
             hero = " & ".join(ingredients[:2]) if len(ingredients) >= 2 else ingredients[0]
+            elder_target = ctx.get("elder_target") or "Elders / Adults (Low-GI, Low-Sodium)"
+            child_target = ctx.get("child_target") or "Children / Family (Allergen-Safe Nutrition)"
+            allergens_list = ctx.get("allergens") or []
+            alg_note = (
+                f"VERIFIED SAFE — Checked against saved family allergens ({', '.join(allergens_list)})"
+                if allergens_list
+                else "Verified safe against saved family dietary profile"
+            )
             return json.dumps(
                 {
                     "shared_base_meal": f"Fresh {hero} Home-Style Bowl (Built from: {top_items})",
                     "grandma_adaptation": {
-                        "target": "Savitri Devi (Type 2 Diabetes + Hypertension, Low-Sodium)",
+                        "target": elder_target,
                         "modifications": [
                             f"Prepare light low-GI portion focusing on {', '.join(ingredients[:3])} with minimal oil.",
                             "Zero added table salt; season gently with lemon, roasted cumin, and turmeric.",
-                            "Serve alongside 250ml oral hydration water to support blood-pressure & diuretic balance.",
+                            "Serve alongside 250ml hydration water to support healthy blood-pressure balance.",
                         ],
                         "avoided": ["Added salt", "Refined sugar", "Deep-fried sides"],
                     },
                     "child_adaptation": {
-                        "target": "Aarav (Age 7, Grade 2 — PEANUT ALLERGY STRICTLY ENFORCED)",
+                        "target": child_target,
                         "modifications": [
-                            f"Serve kid-friendly warm plate featuring {', '.join(ingredients[:3])} with 1 tsp pure ghee for growth energy.",
-                            "Strictly prepared on a peanut-free counter using verified safe ingredients only.",
-                            "Serve in fun bite-sized portions before 8:30 PM bedtime storytime.",
+                            f"Serve warm kid-friendly portion featuring {', '.join(ingredients[:3])} for balanced energy.",
+                            "Prepared strictly using verified allergen-safe ingredients from your family profile.",
+                            "Serve in easy bite-sized portions for family dinner.",
                         ],
-                        "allergen_check": "VERIFIED PEANUT-FREE against Family Knowledge Graph",
+                        "allergen_check": alg_note,
                     },
                     "detected_ingredients": ingredients,
                 }

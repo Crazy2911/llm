@@ -13,8 +13,34 @@ from app.providers.fallback import with_fallback
 from app.schemas import Severity, TriageLevel
 
 
+ALLERGEN_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "peanuts": ("peanut", "groundnut", "palli", "పల్లీ", "moongfali", "मूंगफली", "singdana"),
+    "peanut": ("peanut", "groundnut", "palli", "పల్లీ", "moongfali", "मूंगफली", "singdana"),
+    "tree nuts": ("almond", "cashew", "walnut", "pistachio", "hazelnut", "pecan", "badam", "kaju", "nut"),
+    "milk/dairy": ("milk", "curd", "yogurt", "paneer", "cheese", "butter", "ghee", "cream", "dairy", "lassi"),
+    "dairy": ("milk", "curd", "yogurt", "paneer", "cheese", "butter", "ghee", "cream", "dairy"),
+    "eggs": ("egg", "eggs", "omelette", "bhurji"),
+    "egg": ("egg", "eggs", "omelette"),
+    "wheat/gluten": ("wheat", "atta", "roti", "chapati", "bread", "maida", "gluten", "pasta", "noodles", "semolina", "rava"),
+    "gluten": ("wheat", "atta", "roti", "chapati", "bread", "maida", "gluten"),
+    "soy": ("soy", "soya", "tofu", "edamame", "soybean"),
+    "fish": ("fish", "salmon", "rohu", "tuna", "mackerel", "sardine"),
+    "shellfish": ("shrimp", "prawn", "crab", "lobster", "oyster", "mussel", "shellfish"),
+}
+
+
+def _allergen_keywords_for(allergen: str) -> tuple[str, ...]:
+    low = allergen.strip().lower()
+    if low in ALLERGEN_SYNONYMS:
+        return ALLERGEN_SYNONYMS[low]
+    for k, syns in ALLERGEN_SYNONYMS.items():
+        if k in low or low in k:
+            return syns + (low,)
+    return (low,)
+
+
 class CareOpsKitchenAgent(BaseAgent):
-    """Agent 8: Human-in-the-Loop Caregiver Audit + Dual-Generation Fridge-to-Table Meal Planner."""
+    """Agent 8: Human-in-the-Loop Caregiver Audit + Dynamic Dual-Generation Fridge-to-Table Meal Planner."""
 
     name = "CareOps"
 
@@ -24,8 +50,15 @@ class CareOpsKitchenAgent(BaseAgent):
         message: str,
         delay_minutes: int = 0,
         domino_id: Optional[str] = None,
+        is_demo: bool = True,
+        isolated_state: Optional[dict[str, Any]] = None,
+        user_id: Optional[str] = None,
+        backup_contact_name: Optional[str] = None,
     ) -> dict[str, Any]:
+        from app.session_store import save_isolated_state
+
         now_str = datetime.now().strftime("%I:%M %p")
+        backup_label = backup_contact_name or ("Ramesh Uncle" if is_demo else "your backup caregiver")
         if delay_minutes > 15:
             entry = {
                 "id": f"chk_{uuid.uuid4().hex[:6]}",
@@ -34,16 +67,19 @@ class CareOpsKitchenAgent(BaseAgent):
                 "channel": "CareOps Autonomous Handoff",
                 "message": (
                     f"{message} (Delayed {delay_minutes} min > 15m threshold). "
-                    f"CareOps autonomously sent verification handoff to pre-authorized neighbor Ramesh Uncle. "
-                    f"Logged AMBER — Rahul's Focus Mode undisturbed."
+                    f"CareOps sent verification handoff to {backup_label}. Logged AMBER."
                 ),
                 "status": "NEIGHBOR_HANDOFF_SENT",
                 "severity": "AMBER",
             }
+            if not is_demo and isolated_state is not None and user_id:
+                isolated_state.setdefault("caregiver_feed", []).insert(0, entry)
+                save_isolated_state(user_id, isolated_state)
+                return entry
             app_state.caregiver_feed.insert(0, entry)
             await self.emit(
                 tool_used="CareOps Autonomous Escalation Router",
-                detail=f"{actor} delayed {delay_minutes}m -> auto-drafted backup handoff to Ramesh Uncle (AMBER, Focus Mode protected).",
+                detail=f"{actor} delayed {delay_minutes}m -> auto-drafted backup handoff to {backup_label} (AMBER).",
                 severity=Severity.AMBER,
                 node_ids=["caregiver_ramesh", "child_aarav", "caregiver_rahul"],
                 domino_id=domino_id,
@@ -51,7 +87,7 @@ class CareOpsKitchenAgent(BaseAgent):
             await register_alert(
                 agent_name=self.name,
                 severity=TriageLevel.AMBER,
-                title=f"CareOps: {actor} delayed {delay_minutes}m — Neighbor Handoff Active",
+                title=f"CareOps: {actor} delayed {delay_minutes}m — Backup Handoff Active",
                 detail=entry["message"],
                 risk=0.38,
                 node_ids=["caregiver_ramesh", "child_aarav"],
@@ -63,11 +99,15 @@ class CareOpsKitchenAgent(BaseAgent):
             "id": f"chk_{uuid.uuid4().hex[:6]}",
             "time": now_str,
             "actor": actor,
-            "channel": "WhatsApp / Voice Check-In",
+            "channel": "Care Check-In",
             "message": message,
             "status": "VERIFIED",
             "severity": "GREEN",
         }
+        if not is_demo and isolated_state is not None and user_id:
+            isolated_state.setdefault("caregiver_feed", []).insert(0, entry)
+            save_isolated_state(user_id, isolated_state)
+            return entry
         app_state.caregiver_feed.insert(0, entry)
         await self.emit(
             tool_used="CareOps Check-In Verifier",
@@ -83,7 +123,13 @@ class CareOpsKitchenAgent(BaseAgent):
         ingredients: Optional[list[str]] = None,
         fridge_image_bytes: Optional[bytes] = None,
         domino_id: Optional[str] = None,
+        family_members: Optional[list[dict[str, Any]]] = None,
+        is_demo: bool = True,
+        isolated_state: Optional[dict[str, Any]] = None,
+        user_id: Optional[str] = None,
     ) -> dict[str, Any]:
+        from app.session_store import save_isolated_state
+
         detected = list(ingredients or [])
 
         if fridge_image_bytes:
@@ -170,30 +216,78 @@ class CareOpsKitchenAgent(BaseAgent):
         if not detected:
             detected = ["Fresh Spinach (Palak)", "Yellow Moong Dal", "Paneer", "Steel-cut Oats", "Curd", "Cucumber", "Bananas"]
 
-        # Pull constraints live from Living Family Knowledge Graph
-        savitri = self.kg.get_node("grandparent_savitri") or {}
-        aarav = self.kg.get_node("child_aarav") or {}
-        allergies = aarav.get("allergies", ["Peanut Allergy"])
-        diet_rules = savitri.get("diet_restrictions", ["Type 2 Diabetes (Low-GI)", "Low-Sodium"])
+        # Pull constraints dynamically from logged-in family_members[] (or Demo KG if is_demo)
+        elder_profiles: list[dict[str, Any]] = []
+        child_profiles: list[dict[str, Any]] = []
+        all_allergen_rules: list[tuple[str, str]] = []  # (member_name, allergen)
+        all_conditions: list[str] = []
 
-        # Hard safety filter against child peanut allergy (English + Telugu + Hindi variants)
-        peanut_keywords = ("peanut", "groundnut", "palli", "పల్లీ", "moongfali", "मूंगफली", "singdana", "peanut chutney")
-        peanut_removed = [i for i in detected if any(pk in i.lower() for pk in peanut_keywords)]
-        safe_ingredients = [i for i in detected if i not in peanut_removed]
+        if family_members:
+            for m in family_members:
+                if str(m.get("role", "")).lower() == "elder":
+                    elder_profiles.append(m)
+                else:
+                    child_profiles.append(m)
+                for alg in m.get("allergens", []) or []:
+                    if str(alg).strip():
+                        all_allergen_rules.append((m.get("name", "Family Member"), str(alg).strip()))
+                for cond in m.get("conditions", []) or []:
+                    if str(cond).strip():
+                        all_conditions.append(f"{m.get('name', 'Member')}: {cond}")
+        elif is_demo:
+            savitri = self.kg.get_node("grandparent_savitri") or {}
+            aarav = self.kg.get_node("child_aarav") or {}
+            elder_profiles = [{"name": "Savitri Devi", "age": 72, "conditions": savitri.get("diet_restrictions", ["Type 2 Diabetes (Low-GI)", "Low-Sodium"]), "allergens": []}]
+            child_profiles = [{"name": "Aarav", "age": 7, "conditions": [], "allergens": aarav.get("allergies", ["Peanuts"])}]
+            for alg in child_profiles[0]["allergens"]:
+                all_allergen_rules.append(("Aarav", str(alg)))
+            all_conditions = [f"Savitri Devi: {c}" for c in elder_profiles[0]["conditions"]]
+
+        # Hard safety filter against ALL saved family allergens
+        blocked_items: list[str] = []
+        blocked_reasons: list[str] = []
+        for item in detected:
+            item_low = item.lower()
+            for mem_name, alg in all_allergen_rules:
+                kws = _allergen_keywords_for(alg)
+                if any(k and k in item_low for k in kws):
+                    if item not in blocked_items:
+                        blocked_items.append(item)
+                        blocked_reasons.append(f"{item} ({alg} — excluded for {mem_name})")
+                    break
+
+        safe_ingredients = [i for i in detected if i not in blocked_items]
+        elder_target = (
+            ", ".join(f"{e['name']} ({', '.join(e.get('conditions') or ['Balanced Senior Diet'])})" for e in elder_profiles)
+            if elder_profiles
+            else "Adults / Elders (Heart-Healthy Low-Sodium)"
+        )
+        child_target = (
+            ", ".join(
+                f"{c['name']} (Age {c.get('age', '')}{', Allergies: ' + ', '.join(c.get('allergens') or []) if c.get('allergens') else ', Kid-Friendly Nutrition'})"
+                for c in child_profiles
+            )
+            if child_profiles
+            else "Family Members (Allergen-Safe Nutrition)"
+        )
 
         ctx = {
             "kind": "dual_meal",
             "ingredients": safe_ingredients,
+            "elder_target": elder_target,
+            "child_target": child_target,
+            "allergens": [f"{n}: {a}" for n, a in all_allergen_rules],
+            "conditions": all_conditions,
             "tier": "deep",
             "agent_name": self.name,
             "domino_id": domino_id,
         }
         prompt = (
             f"Create 1 shared Indian family meal strictly using ONLY these actually detected safe ingredients: {safe_ingredients}. "
-            f"Do NOT invent ingredients that are not in the list (only basic pantry water/lemon/spices allowed). "
-            f"Provide two tailored adaptations: "
-            f"(1) Savitri Devi (72): {diet_rules} "
-            f"(2) Aarav (7): {allergies} (STRICTLY exclude {peanut_removed or 'all peanuts'}). "
+            f"Do NOT invent un-photographed ingredients (only basic pantry water/lemon/spices allowed). "
+            f"Provide two tailored adaptations:\n"
+            f"(1) {elder_target}\n"
+            f"(2) {child_target} (STRICTLY exclude {blocked_reasons or 'all listed allergens'}).\n"
             'Return ONLY strict JSON with exact keys: '
             '{"shared_base_meal":"...","grandma_adaptation":{"target":"...","modifications":["..."],"avoided":["..."]},'
             '"child_adaptation":{"target":"...","modifications":["..."],"allergen_check":"..."}}'
@@ -224,26 +318,32 @@ class CareOpsKitchenAgent(BaseAgent):
 
         plan["detected_ingredients"] = detected
         plan["safe_ingredients"] = safe_ingredients
-        if peanut_removed:
-            blocked_label = ", ".join(peanut_removed)
-            plan["allergen_removed"] = peanut_removed
-            plan["allergen_alert"] = f"⚠️ Blocked Allergen Detected: {blocked_label} (Excluded for Aarav)"
+        if blocked_items:
+            plan["allergen_removed"] = blocked_items
+            plan["allergen_alert"] = f"⚠️ Blocked Allergen Detected: {'; '.join(blocked_reasons)}"
             plan.setdefault("child_adaptation", {})["allergen_check"] = plan["allergen_alert"]
         else:
             plan["allergen_removed"] = []
             plan["allergen_alert"] = None
+            if not plan.get("child_adaptation", {}).get("allergen_check"):
+                plan.setdefault("child_adaptation", {})["allergen_check"] = (
+                    "Verified allergen-safe against saved family profile"
+                    if all_allergen_rules
+                    else "No restricted allergens configured"
+                )
 
-        await self.emit(
-            tool_used=meal_tool,
-            detail=(
-                f"Generated dual-generation meal '{plan.get('shared_base_meal')}' honoring Grandma's "
-                f"Low-GI/Low-Sodium rules + Aarav's Peanut-Free shield."
-            ),
-            severity=Severity.GREEN,
-            node_ids=["grandparent_savitri", "child_aarav", "cond_peanut_allergy", "cond_t2dm"],
-            domino_id=domino_id,
-        )
-        app_state.last_kitchen_plan = plan
+        if not is_demo and isolated_state is not None and user_id:
+            isolated_state["last_kitchen_plan"] = plan
+            save_isolated_state(user_id, isolated_state)
+        else:
+            await self.emit(
+                tool_used=meal_tool,
+                detail=f"Generated dual-generation meal '{plan.get('shared_base_meal')}' honoring saved dietary rules & allergen shields.",
+                severity=Severity.GREEN,
+                node_ids=["grandparent_savitri", "child_aarav", "cond_peanut_allergy", "cond_t2dm"],
+                domino_id=domino_id,
+            )
+            app_state.last_kitchen_plan = plan
         return plan
 
 

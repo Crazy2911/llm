@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { Dumbbell, Film, Heart, Loader2, Mic, Moon, Play, Sparkles, Volume2, X } from "lucide-react";
 import { apiPost, mediaUrl } from "@/lib/api";
-import { hydrateTokenFromQuery } from "@/lib/auth";
+import { getAuthProfile, hydrateTokenFromQuery, type AuthProfile } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { useEventStream } from "@/lib/useEventStream";
 import { attachGlobalVoiceNavGuards, speakBrowserText, stopAllVoice } from "@/lib/tts";
@@ -25,17 +25,47 @@ export function AaravKiosk() {
   const [kidsFitOpen, setKidsFitOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [buddyMessage, setBuddyMessage] = useState(
-    'Tap any picture to hear its name, or press the mic and say "Play mango story" or "Let\'s exercise"!'
+    'Tap any picture to hear its name, or press the mic and say "Play story" or "Let\'s exercise"!'
   );
+  const isDemo = profile ? profile.is_demo !== false : true;
+  const childMember = profile?.members?.find((m) => m.role === "child");
+  const childName = isDemo ? "Aarav" : childMember?.name || "Kids";
+  const elderMember = profile?.members?.find((m) => m.role === "elder");
+  const elderName = isDemo ? "Amma" : elderMember?.name || "Grandparent";
   const recRef = useRef<any>(null);
+  const activeVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const stopAllMediaHere = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    stopAllVoice();
+    if (activeVideoRef.current) {
+      try {
+        activeVideoRef.current.pause();
+        activeVideoRef.current.currentTime = 0;
+      } catch {}
+    }
+    if (typeof document !== "undefined") {
+      document.querySelectorAll("audio, video").forEach((el) => {
+        const m = el as HTMLMediaElement;
+        try {
+          m.pause();
+          m.currentTime = 0;
+        } catch {}
+      });
+    }
+  };
 
   useEffect(() => {
-    hydrateTokenFromQuery().catch(() => {});
+    setProfile(getAuthProfile());
+    hydrateTokenFromQuery().then(() => setProfile(getAuthProfile())).catch(() => {});
     const detach = attachGlobalVoiceNavGuards();
     return () => {
       detach();
-      stopAllVoice();
+      stopAllMediaHere();
       try {
         recRef.current?.stop();
       } catch {}
@@ -43,12 +73,13 @@ export function AaravKiosk() {
   }, []);
 
   const launchMovie = async (book: any) => {
-    stopAllVoice();
+    // Strictly cancel any active TTS & pause/reset all media refs so ONLY Amma's story plays (zero overlapping voices!)
+    stopAllMediaHere();
     setKidsFitOpen(false);
     let target = book;
     if (!book.movie_url) {
       setRenderingId(book.id);
-      setBuddyMessage(`Preparing Grandma's ${book.title} movie...`);
+      setBuddyMessage(`Preparing ${book.title}...`);
       try {
         const res = await apiPost<any>("/api/cinema/generate", {
           story_id: book.id,
@@ -64,8 +95,9 @@ export function AaravKiosk() {
         setRenderingId(null);
       }
     }
+    stopAllMediaHere();
     setActiveMovieBook(target);
-    speakBrowserText(`Playing Grandma's ${target.title} story!`, "en-IN");
+    setBuddyMessage(`Now playing: ${target.title}`);
   };
 
   const handleVoiceCommand = async (transcript: string) => {
@@ -150,7 +182,7 @@ export function AaravKiosk() {
             </div>
             <div>
               <h1 className="text-2xl font-black tracking-tight text-[#1F2937] sm:text-3xl">
-                Aarav&apos;s Storytime &amp; Play
+                {childName}&apos;s Storytime &amp; Play
               </h1>
               <p data-testid="aarav-buddy-message" className="mt-1 text-sm font-medium text-[#57534E]">
                 {buddyMessage}
@@ -184,7 +216,7 @@ export function AaravKiosk() {
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-lg font-extrabold text-amber-300">
                 <Sparkles className="h-5 w-5" />
-                Aarav&apos;s Fun Stretch &amp; Posture Coach
+                {childName}&apos;s Fun Stretch &amp; Posture Coach
               </div>
               <button
                 onClick={() => setKidsFitOpen(false)}
@@ -210,12 +242,15 @@ export function AaravKiosk() {
                     {activeMovieBook.has_real_voice && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
                         <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
-                        Amma&apos;s Real Voice
+                        {elderName}&apos;s Real Voice
                       </span>
                     )}
                   </div>
                   <button
-                    onClick={() => setActiveMovieBook(null)}
+                    onClick={() => {
+                      stopAllMediaHere();
+                      setActiveMovieBook(null);
+                    }}
                     className="rounded-xl bg-slate-700 p-1.5 text-white hover:bg-slate-600"
                   >
                     <X className="h-4 w-4" />
@@ -223,6 +258,7 @@ export function AaravKiosk() {
                 </div>
                 {activeMovieBook.movie_url ? (
                   <video
+                    ref={activeVideoRef}
                     src={mediaUrl(activeMovieBook.movie_url)}
                     controls
                     autoPlay
@@ -239,6 +275,17 @@ export function AaravKiosk() {
             )}
 
             {/* Generously Spaced Early-Reader Picture Cards */}
+            {storybooks.length === 0 ? (
+              <section className="warm-card rounded-[28px] bg-white p-10 text-center">
+                <Moon className="mx-auto h-12 w-12 text-[#D97706]" />
+                <h2 className="mt-3 text-xl font-extrabold text-[#1F2937]">
+                  No bedtime stories recorded yet
+                </h2>
+                <p className="mx-auto mt-2 max-w-md text-sm text-[#57534E]">
+                  Record a voice memory on the Elder Kiosk or Parent Dashboard and it will appear here as an illustrated bedtime movie!
+                </p>
+              </section>
+            ) : (
             <section className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               {storybooks.map((book) => {
                 const cover = book.panels?.[0]?.image_url;
@@ -267,7 +314,7 @@ export function AaravKiosk() {
                       {book.has_real_voice && (
                         <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-3 py-1 text-xs font-extrabold text-[#2E7D5B] shadow">
                           <Heart className="h-3.5 w-3.5 fill-[#DC2626] text-[#DC2626]" />
-                          Amma&apos;s Real Voice
+                          {elderName}&apos;s Real Voice
                         </span>
                       )}
                       <span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-3 py-1 text-xs font-bold text-white backdrop-blur">
@@ -296,6 +343,7 @@ export function AaravKiosk() {
                 );
               })}
             </section>
+            )}
           </>
         )}
       </div>
@@ -313,15 +361,17 @@ export function AaravKiosk() {
             }`}
           >
             <Mic className="h-6 w-6" />
-            {listening ? "Listening to Aarav..." : "Tap & Ask for a Story!"}
+            {listening ? `Listening to ${childName}...` : "Tap & Ask for a Story!"}
           </button>
-          <button
-            onClick={() => handleVoiceCommand("Play mango story")}
-            data-testid="aarav-quick-mango"
-            className="hidden rounded-full bg-[#FEF3C7] px-4 py-3 text-xs font-extrabold text-[#92400E] hover:bg-[#FDE68A] sm:block"
-          >
-            &ldquo;Play Mango Story&rdquo;
-          </button>
+          {isDemo && (
+            <button
+              onClick={() => handleVoiceCommand("Play mango story")}
+              data-testid="aarav-quick-mango"
+              className="hidden rounded-full bg-[#FEF3C7] px-4 py-3 text-xs font-extrabold text-[#92400E] hover:bg-[#FDE68A] sm:block"
+            >
+              &ldquo;Play Mango Story&rdquo;
+            </button>
+          )}
           <button
             onClick={() => handleVoiceCommand("Let's exercise")}
             data-testid="aarav-quick-exercise"

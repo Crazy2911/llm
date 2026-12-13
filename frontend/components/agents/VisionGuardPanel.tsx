@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Activity, AlertOctagon, Box, Camera, CameraOff, Dumbbell, FileDown, ShieldCheck } from "lucide-react";
+import { Activity, AlertOctagon, Box, Camera, CameraOff, Dumbbell, FileDown, FileVideo, MapPin, ShieldCheck, Upload } from "lucide-react";
 import { apiGet, apiPost, mediaUrl } from "@/lib/api";
 import { FallDetectorState } from "@/lib/pose/fallDetector";
 import { PostureTracker } from "@/lib/pose/posture";
@@ -17,15 +17,34 @@ const POSE_CONNECTIONS: Array<[number, number]> = [
 
 export default function VisionGuardPanel() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
+  const isDemo = familyOverview?.is_demo !== false;
+  const livingArrangement: string = familyOverview?.living_arrangement || (isDemo ? "remote" : "co_located");
+  const twinLabel =
+    livingArrangement === "remote"
+      ? "Amma's Home Twin (Vijayawada Residence)"
+      : "Shared Family House Twin";
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const uploadVideoRef = useRef<HTMLVideoElement | null>(null);
+  const uploadCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const uploadRafRef = useRef<number | null>(null);
+  const uploadUrlRef = useRef<string | null>(null);
+  const uploadFallTriggeredRef = useRef<boolean>(false);
   const rafRef = useRef<number | null>(null);
   const landmarkerRef = useRef<any>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fallDetectorRef = useRef(new FallDetectorState());
   const postureRef = useRef(new PostureTracker());
 
-  const [visionTab, setVisionTab] = useState<"twin" | "pose_sim" | "webcam">("twin");
+  const [visionTab, setVisionTab] = useState<"twin" | "pose_sim" | "webcam" | "video_file">(
+    isDemo ? "twin" : "webcam"
+  );
+  const [uploadVideoUrl, setUploadVideoUrl] = useState<string | null>(null);
+  const [uploadStatus, setUploadStatus] = useState(
+    "Select a local .mp4 or .webm clip to run frame-by-frame in-browser MediaPipe Pose fall detection."
+  );
   const [mode, setMode] = useState<"fall_watch" | "posture">("fall_watch");
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -110,14 +129,151 @@ export default function VisionGuardPanel() {
   }, [visionState?.status]);
 
   useEffect(() => {
+    if (!isDemo && (visionTab === "twin" || visionTab === "pose_sim")) {
+      setVisionTab("webcam");
+    }
+  }, [isDemo, visionTab]);
+
+  useEffect(() => {
     apiGet<any>("/api/vision/status")
       .then((res) => setVisionState(res))
       .catch(() => {});
     return () => {
       stopCamera();
+      if (uploadRafRef.current) cancelAnimationFrame(uploadRafRef.current);
+      if (uploadUrlRef.current) URL.revokeObjectURL(uploadUrlRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const ensureLandmarker = async () => {
+    if (landmarkerRef.current) return landmarkerRef.current;
+    const vision = await import("@mediapipe/tasks-vision");
+    const fileset = await vision.FilesetResolver.forVisionTasks("/mediapipe/wasm");
+    const landmarker = await vision.PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: "/mediapipe/pose_landmarker_lite.task",
+        delegate: "CPU",
+      },
+      runningMode: "VIDEO",
+      numPoses: 1,
+    });
+    landmarkerRef.current = landmarker;
+    return landmarker;
+  };
+
+  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    stopCamera();
+    if (uploadRafRef.current) cancelAnimationFrame(uploadRafRef.current);
+    if (uploadUrlRef.current) URL.revokeObjectURL(uploadUrlRef.current);
+
+    const url = URL.createObjectURL(file);
+    uploadUrlRef.current = url;
+    uploadFallTriggeredRef.current = false;
+    fallDetectorRef.current.reset();
+    setUploadVideoUrl(url);
+    setUploadStatus(`Loading MediaPipe PoseLandmarker for "${file.name}"...`);
+
+    try {
+      const lm = await ensureLandmarker();
+      setUploadStatus(`Analyzing "${file.name}" frame-by-frame with MediaPipe Pose (33-pt WASM)...`);
+
+      const startLoop = () => {
+        const vid = uploadVideoRef.current;
+        const canvas = uploadCanvasRef.current;
+        if (!vid || !canvas) return;
+        let lastVideoTime = -1;
+
+        const tick = () => {
+          if (!vid || vid.paused || vid.ended) return;
+          if (vid.readyState >= 2 && vid.currentTime !== lastVideoTime) {
+            lastVideoTime = vid.currentTime;
+            canvas.width = vid.videoWidth || 640;
+            canvas.height = vid.videoHeight || 360;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              const tsMs = Math.max(1, Math.round(vid.currentTime * 1000));
+              const res = lm.detectForVideo(vid, tsMs);
+              const pose = res?.landmarks?.[0];
+              if (pose && pose.length >= 28) {
+                ctx.strokeStyle = "#22d3ee";
+                ctx.lineWidth = 3;
+                for (const [a, b] of POSE_CONNECTIONS) {
+                  const pa = pose[a];
+                  const pb = pose[b];
+                  if (pa && pb) {
+                    ctx.beginPath();
+                    ctx.moveTo(pa.x * canvas.width, pa.y * canvas.height);
+                    ctx.lineTo(pb.x * canvas.width, pb.y * canvas.height);
+                    ctx.stroke();
+                  }
+                }
+                for (const pt of pose) {
+                  ctx.beginPath();
+                  ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 4, 0, Math.PI * 2);
+                  ctx.fillStyle = "#f59e0b";
+                  ctx.fill();
+                }
+
+                const fm = fallDetectorRef.current.evaluate(pose, tsMs);
+                setTelemetry((prev) => ({
+                  ...prev,
+                  torsoAngle: fm.torsoAngleDeg,
+                  aspectRatio: fm.bboxAspectRatio,
+                  hipVelocity: fm.hipVelocity,
+                  stillness: fm.stillnessSec,
+                }));
+
+                // Trigger real 10-second Fall Check-In alert on fall posture or sudden hip-drop
+                const suddenFall = fm.fallDetected || (fm.torsoAngleDeg >= 55 && fm.bboxAspectRatio >= 1.15);
+                if (suddenFall && !uploadFallTriggeredRef.current) {
+                  uploadFallTriggeredRef.current = true;
+                  setUploadStatus(
+                    `POSSIBLE FALL DETECTED in "${file.name}" (Torso ${fm.torsoAngleDeg}°, Aspect ${fm.bboxAspectRatio}) — 10s Fall Check-In Active!`
+                  );
+                  speakBrowserText(
+                    "Possible fall detected. Are you okay? Say yes or tap I am fine within 10 seconds.",
+                    "en-IN"
+                  );
+                  apiPost<any>("/api/vision/event", {
+                    mode: "fall_watch",
+                    event_type: "possible_fall",
+                    torso_angle_deg: fm.torsoAngleDeg,
+                    bbox_aspect_ratio: fm.bboxAspectRatio,
+                    hip_velocity: fm.hipVelocity,
+                    stillness_sec: Math.max(fm.stillnessSec, 2.0),
+                    simulated: false,
+                  })
+                    .then((evRes) => {
+                      setVisionState(evRes);
+                      refreshAll();
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          }
+          uploadRafRef.current = requestAnimationFrame(tick);
+        };
+        uploadRafRef.current = requestAnimationFrame(tick);
+      };
+
+      setTimeout(() => {
+        const vid = uploadVideoRef.current;
+        if (vid) {
+          vid.onplay = startLoop;
+          vid.play().catch(() => {});
+        }
+      }, 150);
+    } catch (err: any) {
+      setUploadStatus(`PoseLandmarker error: ${err?.message || "Could not analyze video"}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
 
   const stopCamera = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -323,41 +479,45 @@ export default function VisionGuardPanel() {
 
   return (
     <div className="space-y-4">
-      {/* 3-Tab VisionGuard Command Bar: 3D Kanuru Rescue Twin | Edge Pose AI Simulator | Live MediaPipe Webcam */}
+      {/* VisionGuard Command Bar: Demo shows 3D Twin + Pose AI + Webcam + Video Upload; Non-Demo shows ONLY Webcam + Video Upload */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-1.5">
         <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              setVisionTab("twin");
-            }}
-            data-testid="vision-tab-twin"
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-              visionTab === "twin"
-                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
-                : "text-slate-400 hover:text-white border border-transparent"
-            }`}
-          >
-            <Box className="h-3.5 w-3.5" />
-            3D Kanuru House Rescue Twin
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              setVisionTab("pose_sim");
-            }}
-            data-testid="vision-tab-pose"
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-              visionTab === "pose_sim"
-                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
-                : "text-slate-400 hover:text-white border border-transparent"
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Edge Pose AI Simulator
-          </button>
+          {isDemo && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  setVisionTab("twin");
+                }}
+                data-testid="vision-tab-twin"
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  visionTab === "twin"
+                    ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                    : "text-slate-400 hover:text-white border border-transparent"
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                {twinLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  setVisionTab("pose_sim");
+                }}
+                data-testid="vision-tab-pose"
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  visionTab === "pose_sim"
+                    ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                    : "text-slate-400 hover:text-white border border-transparent"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                Edge Pose AI Simulator
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setVisionTab("webcam")}
@@ -369,20 +529,125 @@ export default function VisionGuardPanel() {
             }`}
           >
             <Camera className="h-3.5 w-3.5" />
-            Start Live MediaPipe Webcam
+            Live Webcam
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              setVisionTab("video_file");
+            }}
+            data-testid="vision-tab-video-file"
+            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              visionTab === "video_file"
+                ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                : "text-slate-400 hover:text-white border border-transparent"
+            }`}
+          >
+            <FileVideo className="h-3.5 w-3.5" />
+            Upload Video File (.mp4 / .webm)
           </button>
         </div>
+
+        {/* Remote Care Location Alignment Pill (never contradicts Bengaluru vs Vijayawada!) */}
+        {isDemo && livingArrangement === "remote" && (
+          <div
+            data-testid="remote-aarav-pill"
+            className="flex items-center gap-1.5 rounded-full border border-indigo-400/40 bg-indigo-950/60 px-3 py-1 text-[11px] font-semibold text-indigo-200"
+          >
+            <MapPin className="h-3 w-3 text-cyan-300" />
+            Aarav • Bengaluru Remote Link (25°C · Transit Safe)
+          </div>
+        )}
       </div>
 
-      {visionTab === "twin" && (
-        <div className="rounded-2xl border border-slate-800 bg-[#0b1120] p-3 text-slate-100">
+      {isDemo && visionTab === "twin" && (
+        <div className="space-y-2 rounded-2xl border border-slate-800 bg-[#0b1120] p-3 text-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+            <span className="font-bold text-cyan-200">
+              {twinLabel} — Elder Fall &amp; Rescue Path Monitoring
+            </span>
+            {livingArrangement === "remote" && (
+              <span className="text-[11px] text-slate-400">
+                Dedicated to Savitri Devi&apos;s Vijayawada home · Aarav monitored remotely in Bengaluru
+              </span>
+            )}
+          </div>
           <HouseRescueTwin onFallAlertDispatch={triggerSimulatorFallAlert} />
         </div>
       )}
 
-      {visionTab === "pose_sim" && (
+      {isDemo && visionTab === "pose_sim" && (
         <div className="rounded-2xl border border-slate-800 bg-[#0b1120] p-3 text-slate-100">
           <EdgePoseSimulator onFallAlertDispatch={triggerSimulatorFallAlert} />
+        </div>
+      )}
+
+      {visionTab === "video_file" && (
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/90 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-slate-300">{uploadStatus}</p>
+            <label
+              data-testid="upload-video-input-label"
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Select .mp4 / .webm Video
+              <input
+                type="file"
+                accept="video/mp4,video/webm,.mp4,.webm"
+                onChange={handleVideoFileUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          <div className="relative mx-auto overflow-hidden rounded-2xl border border-slate-800 bg-black">
+            {uploadVideoUrl ? (
+              <div className="relative">
+                <video
+                  ref={uploadVideoRef}
+                  src={uploadVideoUrl}
+                  controls
+                  playsInline
+                  className="max-h-[360px] w-full bg-black object-contain"
+                />
+                <canvas
+                  ref={uploadCanvasRef}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="flex h-[240px] flex-col items-center justify-center p-6 text-center text-slate-400">
+                <FileVideo className="h-10 w-10 text-amber-400/70" />
+                <p className="mt-2 font-semibold text-slate-200">
+                  In-Browser MediaPipe Pose Video Fall Analyzer
+                </p>
+                <p className="mt-1 max-w-md text-[11px] text-slate-400">
+                  100% private local WebAssembly processing — upload any test fall video (.mp4 or .webm) to draw 33-point skeletal landmarks and trigger the 10-second spoken welfare countdown.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+              <div className="text-[10px] text-slate-400">Torso Tilt Angle</div>
+              <div className="text-sm font-bold text-cyan-300">{telemetry.torsoAngle}°</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+              <div className="text-[10px] text-slate-400">BBox Aspect Ratio</div>
+              <div className="text-sm font-bold text-amber-300">{telemetry.aspectRatio}</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+              <div className="text-[10px] text-slate-400">Hip Drop Velocity</div>
+              <div className="text-sm font-bold text-rose-300">{telemetry.hipVelocity}</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+              <div className="text-[10px] text-slate-400">Floor Stillness</div>
+              <div className="text-sm font-bold text-emerald-300">{telemetry.stillness}s</div>
+            </div>
+          </div>
         </div>
       )}
 

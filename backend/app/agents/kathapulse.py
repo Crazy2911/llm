@@ -432,37 +432,68 @@ class KathaPulseAgent(BaseAgent):
             metadata={"z_composite": z_comp, "acute_cliff": acute_cliff, "clinical_status": clinical_label},
         )
 
-        # 5. Generate 3-6 Illustrated Storybook Panels (Tier 2: Parallel Cloudflare FLUX.1-schnell -> Tier 3: Bundled Watercolor PNGs)
+        # 5. Generate 3-6 Crisp Illustrated Storybook Panels:
+        #    1) Primary: Amazon Bedrock (`amazon.titan-image-generator-v2:0`) when USE_AWS=true
+        #    2) Secondary: FLUX.1-schnell via HF_TOKEN or Cloudflare Workers AI when configured
+        #    3) Offline crisp storybook illustrations (unique per story/scene — never blurry starfields!)
+        import logging
+
+        logger = logging.getLogger("kutumbos.kathapulse")
         panels: list[StorybookPanel] = []
         panel_png_bytes_list: list[bytes] = []
-        img_tool_used = "Bundled Watercolor Art Themes"
+        img_tool_used = "Crisp Storybook Illustration Assets"
 
-        flux_results: list[Optional[bytes]] = [None] * len(planned_scenes)
-        if generate_flux_scenes and cloudflare_configured():
-            try:
-                flux_results = list(
-                    await asyncio.gather(
-                        *(generate_flux_scene_image(sc["prompt"]) for sc in planned_scenes),
-                        return_exceptions=False,
-                    )
-                )
-                if any(b for b in flux_results):
-                    img_tool_used = "Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)"
-            except Exception:
-                flux_results = [None] * len(planned_scenes)
+        from app.config import settings as _cfg
 
-        for idx, sc in enumerate(planned_scenes):
+        # Generate panels cleanly in parallel where possible, logging exact exceptions on any provider failure
+        async def _gen_one_panel(idx: int, sc: dict[str, str]) -> tuple[bytes, str, str]:
+            cap = sc["caption"]
+            sp = sc["prompt"]
+            # 1. Primary: Amazon Bedrock Titan Image Generator v2 (when USE_AWS=true)
+            if _cfg.use_aws and providers.aws_image_gen is not None:
+                try:
+                    data, ext = await providers.aws_image_gen.generate_panel(resolved_title, cap, sp, idx + 1)
+                    return data, ext, "AWS Bedrock Titan Image Generator v2"
+                except Exception as exc:
+                    logger.warning("KathaPulse Bedrock image failed (panel %d): %s", idx + 1, exc)
+
+            # 2. Secondary: FLUX.1 [schnell] via HF_TOKEN or Cloudflare Workers AI
+            if generate_flux_scenes and _cfg.hf_token:
+                try:
+                    import httpx
+
+                    async with httpx.AsyncClient(timeout=30.0) as hc:
+                        hr = await hc.post(
+                            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+                            headers={"Authorization": f"Bearer {_cfg.hf_token}"},
+                            json={"inputs": sp[:450]},
+                        )
+                        if hr.status_code == 200 and len(hr.content) > 2048:
+                            return hr.content, "png", "Hugging Face FLUX.1-schnell"
+                        logger.warning("HF FLUX.1-schnell HTTP %s: %s", hr.status_code, hr.text[:160])
+                except Exception as exc:
+                    logger.warning("HF FLUX.1-schnell failed (panel %d): %s", idx + 1, exc)
+
+            if generate_flux_scenes and cloudflare_configured():
+                try:
+                    cf_img = await generate_flux_scene_image(sp)
+                    if cf_img:
+                        return cf_img, "png", "Cloudflare FLUX.1-schnell"
+                except Exception as exc:
+                    logger.warning("Cloudflare FLUX.1-schnell failed (panel %d): %s", idx + 1, exc)
+
+            # 3. Crisp distinct bundled storybook artwork fallback
+            data, ext = await providers.image_gen.generate_panel(resolved_title, cap, sp, idx + 1)
+            return data, ext, "Crisp Storybook Illustration Assets"
+
+        gen_results = await asyncio.gather(
+            *(_gen_one_panel(idx, sc) for idx, sc in enumerate(planned_scenes))
+        )
+
+        for idx, (sc, (img_data, ext, tool_lbl)) in enumerate(zip(planned_scenes, gen_results)):
             cap = sc["caption"]
             scene_prompt = sc["prompt"]
-            flux_bytes = flux_results[idx] if idx < len(flux_results) else None
-
-            if flux_bytes:
-                img_data, ext = flux_bytes, "png"
-            else:
-                img_data, ext = await providers.image_gen.generate_panel(
-                    resolved_title, cap, scene_prompt, idx + 1
-                )
-
+            img_tool_used = tool_lbl
             panel_png_bytes_list.append(img_data)
             ctype = "image/png" if ext == "png" else "image/jpeg"
             url = await providers.blob.save_blob(
