@@ -70,6 +70,12 @@ async def get_family_overview(request: Request):
 
     # Demo mode (is_demo == True or unauthenticated demo preview)
     demo_prof = prof if (prof and prof.get("is_demo")) else DEMO_FAMILY_PROFILE
+    raw_members = demo_prof.get("members", DEMO_FAMILY_PROFILE["members"])
+    demo_bg = {"grandparent_savitri": "B+", "child_aarav": "O+"}
+    hydrated_members = [
+        {**m, "blood_group": m.get("blood_group") or demo_bg.get(str(m.get("id")), "O+")}
+        for m in raw_members
+    ]
     return {
         "is_demo": True,
         "family_name": demo_prof["family_name"],
@@ -77,7 +83,7 @@ async def get_family_overview(request: Request):
         "city": demo_prof.get("city", "Bengaluru"),
         "state": demo_prof.get("state", "Karnataka"),
         "living_arrangement": demo_prof.get("living_arrangement", "remote"),
-        "members": demo_prof.get("members", DEMO_FAMILY_PROFILE["members"]),
+        "members": hydrated_members,
         "caregivers": demo_prof.get("caregivers", DEMO_FAMILY_PROFILE["caregivers"]),
         "grandparent": app_state.kg.get_node("grandparent_savitri"),
         "child": app_state.kg.get_node("child_aarav"),

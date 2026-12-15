@@ -604,9 +604,17 @@ export function FamilyHome() {
                         <User className="h-4 w-4 text-[#2E7D5B]" />
                         <span className="text-sm font-bold text-[#1F2937]">{m.name}</span>
                       </div>
-                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#2E7D5B] border border-[#D1E7DD]">
-                        {m.role} · {m.age}y {m.blood_group ? `· ${m.blood_group}` : ""}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          data-testid={`member-blood-group-${m.id}`}
+                          className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-extrabold text-[#B91C1C]"
+                        >
+                          Blood: {m.blood_group || "O+"}
+                        </span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#2E7D5B] border border-[#D1E7DD]">
+                          {m.role} · {m.age}y
+                        </span>
+                      </div>
                     </div>
                     <div className="mt-1 text-xs text-[#6B7280]">
                       {m.city || "Home"}

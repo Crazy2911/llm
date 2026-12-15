@@ -65,19 +65,23 @@ class StudyBuddyAgent:
             corpus_types=["education", "education_sample"],
         )
         # Extra off-syllabus check: verify top source actually belongs to an education corpus & has real lexical support
-        if not rag_res.pipeline_trace.refused and rag_res.sources:
-            top = rag_res.sources[0]
-            if top.rerank_score < 0.28 or (top.bm25_score < 0.5 and top.dense_score < 0.52):
-                refusal_msg = "Not found in the indexed documents. Ask a question from your uploaded NCERT or school textbook chapters!"
-                rag_res.pipeline_trace.refused = True
-                rag_res.sources = []
-                rag_res.answer_markdown = refusal_msg
-                rag_res.answer_text = refusal_msg
-                rag_res.answer_sentences = [
-                    rag_res.answer_sentences[0].model_copy(
-                        update={"text": refusal_msg, "citation_ids": [], "grounding": "refused"}
-                    )
-                ]
+        if rag_res.pipeline_trace.refused or (
+            rag_res.sources
+            and (rag_res.sources[0].rerank_score < 0.28 or (rag_res.sources[0].bm25_score < 0.5 and rag_res.sources[0].dense_score < 0.52))
+        ):
+            refusal_msg = (
+                "Not found in your NCERT textbook chapters! Ask me about the Water Cycle, Plants & Photosynthesis, "
+                "Food & Nutrition, or the Solar System — or upload a new school chapter PDF."
+            )
+            rag_res.pipeline_trace.refused = True
+            rag_res.sources = []
+            rag_res.answer_markdown = refusal_msg
+            rag_res.answer_text = refusal_msg
+            rag_res.answer_sentences = [
+                rag_res.answer_sentences[0].model_copy(
+                    update={"text": refusal_msg, "citation_ids": [], "grounding": "refused"}
+                )
+            ]
         return rag_res.model_dump()
 
     async def generate_quiz(
@@ -132,46 +136,53 @@ class StudyBuddyAgent:
         )
         questions = (gem or {}).get("questions") or []
         if len(questions) < 5:
-            # Grounded deterministic 5-question NCERT quiz strictly citing retrieved sources
-            s1 = rag_res.sources[0]
-            s2 = rag_res.sources[min(1, len(rag_res.sources) - 1)]
-            s3 = rag_res.sources[min(2, len(rag_res.sources) - 1)]
-            s4 = rag_res.sources[min(3, len(rag_res.sources) - 1)]
+            # Grounded deterministic 5-question NCERT quiz matching each question to its exact chapter source
+            def _pick_src(keywords: tuple[str, ...]):
+                for s in rag_res.sources:
+                    hay = f"{s.section} {s.snippet}".lower()
+                    if any(k in hay for k in keywords):
+                        return s
+                return rag_res.sources[0]
+
+            s_water = _pick_src(("water cycle", "evaporation", "condensation"))
+            s_plant = _pick_src(("photosynthesis", "chlorophyll", "plants"))
+            s_food = _pick_src(("protein", "balanced diet", "food"))
+            s_solar = _pick_src(("solar system", "blue planet", "earth"))
             questions = [
                 {
                     "question": "What is the process of the Sun heating river and ocean water into water vapour called?",
                     "options": ["Evaporation", "Freezing", "Photosynthesis", "Orbiting"],
                     "answer_index": 0,
                     "explanation": "The Sun heats water in rivers and oceans into water vapour during Evaporation.",
-                    "citation": f"[{s1.doc_name}, {s1.section}, p.{s1.page}] [Source {s1.id}]",
+                    "citation": f"[{s_water.doc_name}, {s_water.section}, p.{s_water.page}] [Source {s_water.id}]",
                 },
                 {
                     "question": "Which process turns rising cool water vapour into tiny droplets that form clouds?",
                     "options": ["Collection", "Condensation", "Digestion", "Germination"],
                     "answer_index": 1,
                     "explanation": "Warm vapour cools high in the sky to form clouds through Condensation.",
-                    "citation": f"[{s1.doc_name}, {s1.section}, p.{s1.page}] [Source {s1.id}]",
+                    "citation": f"[{s_water.doc_name}, {s_water.section}, p.{s_water.page}] [Source {s_water.id}]",
                 },
                 {
                     "question": "Which green pigment in leaves traps sunlight to make food during Photosynthesis?",
                     "options": ["Hemoglobin", "Chlorophyll", "Vitamin C", "Oxygen"],
                     "answer_index": 1,
                     "explanation": "Chlorophyll is the green pigment inside leaves that traps sunlight.",
-                    "citation": f"[{s2.doc_name}, {s2.section}, p.{s2.page}] [Source {s2.id}]",
+                    "citation": f"[{s_plant.doc_name}, {s_plant.section}, p.{s_plant.page}] [Source {s_plant.id}]",
                 },
                 {
                     "question": "Which food group (like dal, paneer, curd, and milk) is called body-building food?",
                     "options": ["Proteins", "Stones", "Salt", "Sugar"],
                     "answer_index": 0,
                     "explanation": "Body-building foods are rich in proteins that help children grow strong.",
-                    "citation": f"[{s3.doc_name}, {s3.section}, p.{s3.page}] [Source {s3.id}]",
+                    "citation": f"[{s_food.doc_name}, {s_food.section}, p.{s_food.page}] [Source {s_food.id}]",
                 },
                 {
                     "question": "Which planet is the third planet from the Sun and is called the Blue Planet?",
                     "options": ["Mars", "Venus", "Earth", "Jupiter"],
                     "answer_index": 2,
                     "explanation": "Earth is the third planet from the Sun and ~70% of its surface is water.",
-                    "citation": f"[{s4.doc_name}, {s4.section}, p.{s4.page}] [Source {s4.id}]",
+                    "citation": f"[{s_solar.doc_name}, {s_solar.section}, p.{s_solar.page}] [Source {s_solar.id}]",
                 },
             ]
         return {

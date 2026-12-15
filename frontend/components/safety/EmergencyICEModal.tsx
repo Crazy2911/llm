@@ -236,9 +236,9 @@ export function EmergencyICEModal({ open, onClose, members, isDemo = true, initi
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {iceData.critical_medications.length > 0 ? (
-                          iceData.critical_medications.map((m) => (
+                          iceData.critical_medications.map((m, idx) => (
                             <span
-                              key={m}
+                              key={`${m}-${idx}`}
                               className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#2E7D5B]"
                             >
                               {m}

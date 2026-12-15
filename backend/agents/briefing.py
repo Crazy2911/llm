@@ -143,9 +143,17 @@ class MorningBriefingAgent:
                 }
             )
 
-        # Ground morning recommendations in public RAG guidelines (no cross-tenant leakage!)
-        rag_q = "Daily senior family care precautions for " + (
-            " ".join(h["text"][:80] for h in highlights[:3]) or "hypertension diabetes hydration and senior welfare schemes"
+        # Ground morning recommendations in public RAG guidelines using rich clinical/diet/scheme terms
+        cond_terms = " ".join(
+            c for m in members for c in (m.get("conditions") or [])
+        ) or "Hypertension Type 2 Diabetes"
+        med_terms = " ".join(
+            f"{m.get('generic_salt', '')} {m.get('brand_name', '')}"
+            for m in (doses_data.get("medications") or [])[:4]
+        ) or "Furosemide Metformin Telmisartan"
+        rag_q = (
+            f"Daily Indian senior care precautions for {cond_terms} {med_terms} "
+            "ICMR-NIN low sodium hydration HbA1c glycemic target Ayushman Bharat Vaya Vandana"
         )
         rag_res = await rag_engine.query(
             rag_q,
@@ -154,15 +162,39 @@ class MorningBriefingAgent:
             answer_language=bcp_lang,
         )
 
-        spoken_summary = (
-            f"Good morning {family_name}! " + " ".join(h["text"] for h in highlights[:3])
-            if bcp_lang == "en-IN"
-            else (
-                f"శుభోదయం {family_name}! " + rag_res.answer_text
-                if bcp_lang == "te-IN"
-                else f"सुप्रभात {family_name}! " + rag_res.answer_text
+        # Localize highlight categories & spoken summary cleanly for EN / TE / HI
+        if bcp_lang == "te-IN":
+            cat_map = {
+                "Medications": "మందులు (Medications)",
+                "Lab Trends": "ల్యాబ్ ఫలితాలు (Lab Trends)",
+                "Vault Radar": "పాలసీ రెన్యూవల్ (Vault Radar)",
+                "SmritiGuard": "స్మృతిగార్డ్ (Memory Care)",
+                "Schemes": "ప్రభుత్వ పథకాలు (Schemes)",
+            }
+            for h in highlights:
+                h["category"] = cat_map.get(h["category"], h["category"].replace("Weather ·", "వాతావరణం ·"))
+            spoken_summary = (
+                f"శుభోదయం {family_name}! ఈరోజు {doses_data['taken_doses']}/{doses_data['total_doses']} మందులు తీసుకున్నారు, "
+                f"{len(schemes)} ప్రభుత్వ పథకాలు అందుబాటులో ఉన్నాయి. "
+                + (f"{weather_list[0]['city']} ఉష్ణోగ్రత {weather_list[0]['temperature_c']}°C (AQI {weather_list[0]['us_aqi']})." if weather_list else "")
             )
-        )
+        elif bcp_lang == "hi-IN":
+            cat_map = {
+                "Medications": "दवाइयाँ (Medications)",
+                "Lab Trends": "लैब रिपोर्ट (Lab Trends)",
+                "Vault Radar": "पॉलिसी रिन्यूअल (Vault Radar)",
+                "SmritiGuard": "स्मृतिगार्ड (Memory Care)",
+                "Schemes": "सरकारी योजनाएँ (Schemes)",
+            }
+            for h in highlights:
+                h["category"] = cat_map.get(h["category"], h["category"].replace("Weather ·", "मौसम ·"))
+            spoken_summary = (
+                f"सुप्रभात {family_name}! आज {doses_data['taken_doses']}/{doses_data['total_doses']} दवाइयाँ दर्ज हैं, "
+                f"{len(schemes)} सरकारी योजनाएँ पात्र हैं। "
+                + (f"{weather_list[0]['city']} तापमान {weather_list[0]['temperature_c']}°C (AQI {weather_list[0]['us_aqi']})।" if weather_list else "")
+            )
+        else:
+            spoken_summary = f"Good morning {family_name}! " + " ".join(h["text"] for h in highlights[:3])
 
         audio_url = None
         if include_audio:

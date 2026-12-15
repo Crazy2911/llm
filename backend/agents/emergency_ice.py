@@ -42,10 +42,10 @@ class EmergencyICEAgent:
         smriti = await smritiguard_agent.get_caregiver_alerts(family_id=family_id, member_id=member_id)
         has_memory_flag = bool(smriti.get("has_memory_care_flag"))
 
-        # Identify high-risk bleeding/cardiac/diabetic meds for Golden Hour ER callout
-        critical_meds = [
+        # Deduplicate critical meds cleanly so UI never renders duplicate medication pills
+        critical_meds = list(dict.fromkeys(
             f"{m['brand_name']} ({m['generic_salt']})" for m in meds
-        ]
+        ))
         on_blood_thinner = any(
             any(bt in f"{m['brand_name']} {m['generic_salt']}".lower() for bt in ("aspirin", "ecosprin", "clopidogrel", "warfarin", "apixaban"))
             for m in meds

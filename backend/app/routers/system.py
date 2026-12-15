@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.config import MEDIA_CACHE_DIR, STATE_DIR, settings
@@ -278,6 +279,20 @@ async def cinema_generate_movie(body: CinemaGenerateRequest, background_tasks: B
 
     await run_cinema_stitch_task(job_id, book, body.mode, body.duration, None)
     return _CINEMA_JOBS[job_id]
+
+
+@router.get("/media/tts/{filename}")
+async def serve_tts_audio(filename: str):
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,120}\.(mp3|wav)", filename):
+        raise HTTPException(status_code=400, detail="Invalid audio filename")
+    for base in (STATE_DIR / "blobs" / "tts", STATE_DIR / "media" / "tts"):
+        p = base / filename
+        if p.exists():
+            mt = "audio/wav" if filename.endswith(".wav") else "audio/mpeg"
+            return FileResponse(p, media_type=mt, headers={"Accept-Ranges": "bytes"})
+    raise HTTPException(status_code=404, detail="TTS audio not found")
 
 
 @router.get("/cinema/status/{job_id}")

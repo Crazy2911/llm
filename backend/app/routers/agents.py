@@ -709,8 +709,16 @@ async def family_graphrag_ask(body: GraphAskRequest, request: Request):
                 corpus_type="family_profile",
             )
 
+    search_q = q
+    low_q = q.lower()
+    if not non_demo:
+        if any(k in low_q for k in ("medicine", "meds", "pill", "tablet", "unsafe", "drug", "dose")):
+            search_q = f"{q} Furosemide Lasix Frusenex duplicate salt Metformin Glycomet Telmisartan Telma Ecosprin"
+        elif any(k in low_q for k in ("food", "dinner", "meal", "eat", "safe for both")):
+            search_q = f"{q} ICMR-NIN dietary guidelines diabetes low sodium peanut allergy paneer dal"
+
     rag_res = await rag_engine.query(
-        q,
+        search_q,
         family_id=fam_id,
         include_public=True,
         extra_context_facts=context_lines or None,

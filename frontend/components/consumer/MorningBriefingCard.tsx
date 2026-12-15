@@ -72,7 +72,11 @@ export function MorningBriefingCard() {
               <button
                 key={code}
                 type="button"
-                onClick={() => setLang(code)}
+                data-testid={`briefing-lang-${code}`}
+                onClick={() => {
+                  setLang(code);
+                  loadBriefing(code, false);
+                }}
                 className={`rounded-full px-3 py-1 font-bold transition ${
                   lang === code ? "bg-[#2E7D5B] text-white" : "text-[#4B5563] hover:text-[#1F2937]"
                 }`}
@@ -103,6 +107,15 @@ export function MorningBriefingCard() {
           </button>
         </div>
       </div>
+
+      {briefing?.spoken_summary && (
+        <div
+          data-testid="briefing-spoken-summary"
+          className="mt-4 rounded-2xl border border-[#F3E2B8] bg-white px-4 py-3 text-xs font-semibold leading-relaxed text-[#1F2937]"
+        >
+          {briefing.spoken_summary}
+        </div>
+      )}
 
       {briefing?.highlights?.length > 0 && (
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

@@ -195,10 +195,41 @@ class SmritiGuardAgent:
             detail=detail_msg,
         )
 
+        # Warm, calm, elder-facing reassurance (never leak raw [PERSON_1]/[LOCATION_1] tokens or caregiver phrasing to Amma)
+        if is_demo:
+            elder_answers = {
+                "family_call_time": {
+                    "en-IN": "You are safe, Amma. Rahul is your son in Bengaluru — he is doing well and calls you every evening at 7:30 PM.",
+                    "te-IN": "మీరు సురక్షితంగా ఉన్నారు అమ్మా. రాహుల్ మీ అబ్బాయి, బెంగళూరులో క్షేమంగా ఉన్నారు. ప్రతి సాయంత్రం 7:30 గంటలకు ఫోన్ చేస్తారు.",
+                    "hi-IN": "आप बिल्कुल सुरक्षित हैं अम्मा। राहुल आपका बेटा है, बेंगलुरु में ठीक है और हर शाम 7:30 बजे फोन करता है।",
+                },
+                "grandchild_memory": {
+                    "en-IN": "Aarav is your 7-year-old grandson in Grade 2! He loves your bedtime stories about monsoon mango pickle and the Krishna River boat ride.",
+                    "te-IN": "ఆరవ్ మీ 7 ఏళ్ల మనవడు అమ్మా! మీ మామిడికాయ ఆవకాయ మరియు కృష్ణా నది పడవ కథలంటే ఆరవ్‌కు చాలా ఇష్టం.",
+                    "hi-IN": "आरव आपका 7 साल का पोता है अम्मा! उसे आपकी आम के अचार और कृष्णा नदी की नाव वाली कहानियाँ बहुत पसंद हैं।",
+                },
+                "where_am_i": {
+                    "en-IN": "You are safe right at home in Kanuru, Vijayawada, near Sri Rama Temple. Lakshmi visits every morning and Ramesh Uncle lives right next door.",
+                    "te-IN": "మీరు విజయవాడ కనూరులోని మీ ఇంట్లో, శ్రీరామ దేవాలయం దగ్గర సురక్షితంగా ఉన్నారు అమ్మా. లక్ష్మి రోజూ ఉదయం వస్తుంది, రమేష్ గారు పక్క ఇంట్లోనే ఉన్నారు.",
+                    "hi-IN": "आप विजयवाड़ा के कनुरू में अपने घर पर, श्री राम मंदिर के पास सुरक्षित हैं अम्मा। लक्ष्मी सुबह आती है और रमेश जी पड़ोस में हैं।",
+                },
+                "daily_routine": {
+                    "en-IN": "Everything is on track today, Amma: evening tea on the veranda at 5:00 PM, Rahul and Aarav's call at 7:30 PM, and bedtime story time at 8:30 PM.",
+                    "te-IN": "అంతా సవ్యంగా ఉంది అమ్మా: సాయంత్రం 5 గంటలకు టీ, 7:30 గంటలకు రాహుల్ మరియు ఆరవ్ ఫోన్ కాల్, 8:30 గంటలకు కథ సమయం.",
+                    "hi-IN": "सब कुछ समय पर है अम्मा: शाम 5 बजे चाय, 7:30 बजे राहुल और आरव का फोन, और 8:30 बजे कहानी का समय।",
+                },
+            }
+            spoken = elder_answers.get(topic, elder_answers["where_am_i"]).get(
+                language, elder_answers.get(topic, elder_answers["where_am_i"])["en-IN"]
+            )
+        else:
+            spoken = re.sub(r"\[(?:PERSON|LOCATION|PHONE_NUMBER|MEDICAL_ID|AADHAAR_IN)_\d+\]", "your family", rag_res.answer_text)
+            if "reorient" in spoken.lower() or "caregiver" in spoken.lower():
+                spoken = "You are safe at home with your loved ones. Everything is taken care of, and your family is always a tap away."
+
         # Synthesize warm spoken audio via Edge-TTS / optional Sarvam
         from app.routers.voice import _maybe_polly_tts
 
-        spoken = rag_res.answer_text
         audio_url = await _maybe_polly_tts(spoken, language)
 
         return {
