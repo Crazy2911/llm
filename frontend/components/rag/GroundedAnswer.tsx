@@ -1,7 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { BookOpen, CheckCircle2, FileText, Layers, ShieldAlert, Sparkles, X } from "lucide-react";
+import {
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Layers,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
 
 export interface AnswerSentence {
   text: string;
@@ -46,6 +57,7 @@ interface Props {
   showTrace?: boolean;
   loading?: boolean;
   streamingLabel?: string;
+  defaultExpanded?: boolean;
 }
 
 export function GroundedAnswer({
@@ -55,27 +67,25 @@ export function GroundedAnswer({
   showTrace = true,
   loading = false,
   streamingLabel,
+  defaultExpanded = false,
 }: Props) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [selectedSource, setSelectedSource] = useState<SourceCitation | null>(null);
 
   if (loading) {
     return (
       <div
         data-testid="grounded-answer-skeleton"
-        className={`animate-pulse space-y-2.5 rounded-2xl border p-4 ${
-          dark ? "border-slate-700 bg-slate-900/70" : "border-[#E7E0D6] bg-white"
+        className={`animate-pulse space-y-2 rounded-2xl border p-3.5 ${
+          dark ? "border-slate-700 bg-slate-900/70" : "border-slate-200 bg-slate-50"
         }`}
       >
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#2E7D5B]">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E]">
           <Sparkles className="h-3.5 w-3.5 animate-spin" />
-          <span>{streamingLabel || "Running Qdrant + BM25 + FlashRank hybrid retrieval..."}</span>
+          <span>{streamingLabel || "Verifying sources via Hybrid RAG..."}</span>
         </div>
-        <div className={`h-3 w-11/12 rounded ${dark ? "bg-slate-800" : "bg-[#EFEAE2]"}`} />
-        <div className={`h-3 w-9/12 rounded ${dark ? "bg-slate-800" : "bg-[#EFEAE2]"}`} />
-        <div className="flex gap-2 pt-1">
-          <div className={`h-5 w-20 rounded-full ${dark ? "bg-slate-800" : "bg-emerald-100/70"}`} />
-          <div className={`h-5 w-24 rounded-full ${dark ? "bg-slate-800" : "bg-emerald-100/70"}`} />
-        </div>
+        <div className={`h-3 w-11/12 rounded ${dark ? "bg-slate-800" : "bg-slate-200"}`} />
+        <div className={`h-3 w-8/12 rounded ${dark ? "bg-slate-800" : "bg-slate-200"}`} />
       </div>
     );
   }
@@ -85,140 +95,186 @@ export function GroundedAnswer({
   const sentences = data.answer_sentences || [];
   const sources = data.sources || [];
   const trace = data.pipeline_trace;
+  const isRefused = Boolean(trace?.refused);
   const sourceById = new Map<number, SourceCitation>(sources.map((s) => [s.id, s]));
+
+  // Compact summary string for collapsed 1-line bar
+  const uniqueDocNames = Array.from(new Set(sources.map((s) => s.doc_name))).slice(0, 2);
+  const docPreview = uniqueDocNames.join(", ") + (sources.length > uniqueDocNames.length ? "…" : "");
 
   const heatmapStyle = (g: AnswerSentence["grounding"]) => {
     if (dark) {
-      if (g === "high") return "border-l-emerald-400 bg-emerald-950/35 text-slate-100";
-      if (g === "synthesized") return "border-l-amber-400 bg-amber-950/35 text-slate-100";
-      return "border-l-rose-400 bg-rose-950/40 text-rose-100";
+      if (g === "high") return "border-l-teal-400 bg-slate-800/70 text-slate-100";
+      if (g === "synthesized") return "border-l-amber-400 bg-amber-950/30 text-slate-100";
+      return "border-l-rose-400 bg-rose-950/35 text-rose-100";
     }
-    if (g === "high") return "border-l-emerald-500 bg-emerald-50/70 text-[#1F2937]";
-    if (g === "synthesized") return "border-l-amber-500 bg-amber-50/75 text-[#1F2937]";
-    return "border-l-rose-500 bg-rose-50/80 text-[#991B1B]";
+    if (g === "high") return "border-l-[#0F766E] bg-slate-50 text-slate-800";
+    if (g === "synthesized") return "border-l-amber-500 bg-amber-50/50 text-slate-800";
+    return "border-l-rose-500 bg-rose-50/70 text-rose-900";
   };
+
+  // Refusals always stay visible so the safety message is immediately readable
+  const isOpen = expanded || isRefused;
 
   return (
     <>
       <div
         data-testid="grounded-answer-block"
-        className={`rounded-2xl border p-3.5 text-xs ${
+        className={`rounded-2xl border text-xs transition ${
           dark
             ? "border-slate-700/80 bg-slate-900/80 text-slate-200"
-            : "border-[#E7E0D6] bg-white text-[#1F2937]"
+            : isRefused
+            ? "border-rose-200 bg-rose-50/40 text-slate-800"
+            : "border-slate-200 bg-white text-slate-800"
         }`}
       >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-bold">
-            {trace?.refused ? (
-              <ShieldAlert className="h-3.5 w-3.5 text-rose-500" />
+        {/* Clean 1-Line Collapsible Summary Header (Default Collapsed on Consumer Views) */}
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          data-testid="grounded-answer-toggle"
+          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {isRefused ? (
+              <ShieldAlert className="h-4 w-4 shrink-0 text-[#DC2626]" />
             ) : (
-              <Sparkles className="h-3.5 w-3.5 text-[#2E7D5B]" />
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F766E]" />
             )}
-            <span>{title || (trace?.refused ? "Hallucination Refusal Gate" : "Grounded Cited Answer")}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-[10px]">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              High Overlap
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
-              Synthesized
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
-              Refused
+            <span className="truncate font-semibold">
+              {isRefused
+                ? title || "Not found in indexed documents"
+                : sources.length > 0
+                ? `Grounded in ${sources.length} source${sources.length === 1 ? "" : "s"}${
+                    docPreview ? ` — ${docPreview}` : ""
+                  }`
+                : title || "Verified Answer"}
             </span>
           </div>
-        </div>
+          <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold text-slate-500">
+            {!isOpen && trace?.latency_ms ? (
+              <span className="hidden font-mono text-[10px] text-slate-400 sm:inline">
+                {trace.latency_ms}ms
+              </span>
+            ) : null}
+            <span className="inline-flex items-center gap-0.5 text-[#0F766E]">
+              {isOpen ? "Hide" : "View proof"}
+              {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </span>
+          </div>
+        </button>
 
-        {/* Sentence-level Confidence Heatmap + Clickable Inline [Source N] Pills */}
-        <div className="space-y-1.5">
-          {sentences.map((s, idx) => (
-            <div
-              key={idx}
-              className={`rounded-r-xl border-l-4 px-3 py-2 leading-relaxed ${heatmapStyle(s.grounding)}`}
-            >
-              <span>{s.text}</span>
-              {s.citation_ids && s.citation_ids.length > 0 && (
-                <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">
-                  {s.citation_ids.map((cid) => {
-                    const src = sourceById.get(cid);
-                    return (
-                      <button
-                        key={cid}
-                        type="button"
-                        data-testid={`source-pill-${cid}`}
-                        onClick={() => src && setSelectedSource(src)}
-                        className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                          dark
-                            ? "bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/35 border border-cyan-500/40"
-                            : "bg-emerald-100 text-[#166534] hover:bg-emerald-200 border border-emerald-300/70"
-                        }`}
-                        title={src ? `${src.doc_name} (p.${src.page})` : `Source ${cid}`}
-                      >
-                        <BookOpen className="h-2.5 w-2.5" />
-                        Source {cid}
-                      </button>
-                    );
-                  })}
-                </span>
-              )}
+        {/* Expanded Evidence Body */}
+        {isOpen && (
+          <div className={`border-t px-3.5 pb-3.5 pt-3 ${dark ? "border-slate-800" : "border-slate-100"}`}>
+            {title && !isRefused && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-500">{title}</span>
+                <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-[#0F766E]" />
+                    High Overlap
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    Synthesized
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-rose-500" />
+                    Refused
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Sentence-level Confidence Heatmap + Clickable Inline [Source N] Pills */}
+            <div className="space-y-1.5">
+              {sentences.map((s, idx) => (
+                <div
+                  key={idx}
+                  className={`rounded-r-xl border-l-4 px-3 py-2 leading-relaxed ${heatmapStyle(s.grounding)}`}
+                >
+                  <span>{s.text}</span>
+                  {s.citation_ids && s.citation_ids.length > 0 && (
+                    <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">
+                      {s.citation_ids.map((cid) => {
+                        const src = sourceById.get(cid);
+                        return (
+                          <button
+                            key={cid}
+                            type="button"
+                            data-testid={`source-pill-${cid}`}
+                            onClick={() => src && setSelectedSource(src)}
+                            className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                              dark
+                                ? "border-cyan-500/40 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/35"
+                                : "border-teal-200 bg-teal-50 text-[#0F766E] hover:bg-teal-100"
+                            }`}
+                            title={src ? `${src.doc_name} (p.${src.page})` : `Source ${cid}`}
+                          >
+                            <BookOpen className="h-2.5 w-2.5" />
+                            Source {cid}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        {/* Compact Source Strip */}
-        {sources.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {sources.map((src) => (
-              <button
-                key={src.id}
-                type="button"
-                onClick={() => setSelectedSource(src)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-                  dark
-                    ? "border-slate-700 bg-slate-950/70 text-slate-300 hover:border-cyan-500/60"
-                    : "border-[#E7E0D6] bg-[#FAF8F5] text-[#4B5563] hover:border-[#2E7D5B]"
+            {/* Compact Source Strip */}
+            {sources.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {sources.map((src) => (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => setSelectedSource(src)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                      dark
+                        ? "border-slate-700 bg-slate-950/70 text-slate-300 hover:border-cyan-500/60"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-[#0F766E]"
+                    }`}
+                  >
+                    <FileText className="h-3 w-3 text-[#0F766E]" />
+                    <span>
+                      [{src.id}] {src.doc_name.slice(0, 34)}
+                      {src.doc_name.length > 34 ? "…" : ""} · p.{src.page}
+                    </span>
+                    <span className="font-mono text-[9px] opacity-75">
+                      ({(src.rerank_score * 100).toFixed(0)}%)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Compact Pipeline Trace Footer */}
+            {showTrace && trace && (
+              <div
+                className={`mt-2.5 flex flex-wrap items-center gap-3 border-t pt-2 text-[10px] ${
+                  dark ? "border-slate-800 text-slate-400" : "border-slate-100 text-slate-500"
                 }`}
               >
-                <FileText className="h-3 w-3 text-[#2E7D5B]" />
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="h-3 w-3" />
+                  Chunks: <strong>{trace.chunks_searched}</strong>
+                </span>
                 <span>
-                  [{src.id}] {src.doc_name.slice(0, 34)}
-                  {src.doc_name.length > 34 ? "…" : ""} · p.{src.page}
+                  PII Scrubbed: <strong>{trace.pii_scrubbed}</strong>
                 </span>
-                <span className="font-mono text-[9px] opacity-75">
-                  ({(src.rerank_score * 100).toFixed(0)}%)
+                <span>
+                  Latency: <strong>{trace.latency_ms}ms</strong>
                 </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Compact Pipeline Trace Footer */}
-        {showTrace && trace && (
-          <div
-            className={`mt-2.5 flex flex-wrap items-center gap-3 border-t pt-2 text-[10px] ${
-              dark ? "border-slate-800 text-slate-400" : "border-[#ECE7DF] text-[#6B7280]"
-            }`}
-          >
-            <span className="inline-flex items-center gap-1">
-              <Layers className="h-3 w-3" />
-              Chunks: <strong>{trace.chunks_searched}</strong>
-            </span>
-            <span>
-              PII Scrubbed: <strong>{trace.pii_scrubbed}</strong>
-            </span>
-            <span>
-              Latency: <strong>{trace.latency_ms}ms</strong>
-            </span>
-            {trace.rewritten_queries?.length > 0 && (
-              <span className="text-amber-600">
-                Rewritten: <strong>{trace.rewritten_queries.length}x</strong>
-              </span>
+                {trace.rewritten_queries?.length > 0 && (
+                  <span className="text-amber-600">
+                    Rewritten: <strong>{trace.rewritten_queries.length}x</strong>
+                  </span>
+                )}
+                {trace.refused && <span className="font-bold text-[#DC2626]">REFUSED (Low Grounding)</span>}
+              </div>
             )}
-            {trace.refused && <span className="font-bold text-rose-500">REFUSED (Low Grounding)</span>}
           </div>
         )}
       </div>
@@ -231,17 +287,17 @@ export function GroundedAnswer({
           onClick={() => setSelectedSource(null)}
         >
           <aside
-            className="flex h-full w-full max-w-md flex-col bg-white p-6 text-[#1F2937] shadow-2xl overflow-y-auto"
+            className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white p-6 text-slate-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#ECE7DF] pb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
               <div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-[#166534]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0F766E]">
                   <CheckCircle2 className="h-3 w-3" />
                   Verified Source #{selectedSource.id}
                 </span>
-                <h3 className="mt-2 text-base font-bold text-[#1F2937]">{selectedSource.doc_name}</h3>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
+                <h3 className="mt-2 text-base font-bold text-slate-900">{selectedSource.doc_name}</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
                   Page {selectedSource.page} · {selectedSource.section}
                   {selectedSource.effective_date ? ` · Effective ${selectedSource.effective_date}` : ""}
                 </p>
@@ -249,62 +305,60 @@ export function GroundedAnswer({
               <button
                 type="button"
                 onClick={() => setSelectedSource(null)}
-                className="rounded-xl p-1.5 text-[#6B7280] hover:bg-[#FAF8F5]"
+                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Hybrid Retrieval & Rerank Score Breakdown */}
             <div className="mt-4 grid grid-cols-3 gap-2">
-              <div className="rounded-xl border border-[#ECE7DF] bg-[#FAF8F5] p-3 text-center">
-                <div className="text-[10px] font-semibold text-[#6B7280]">Qdrant Dense</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-[#2E7D5B]">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+                <div className="text-[10px] font-semibold text-slate-500">Qdrant Dense</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-[#0F766E]">
                   {selectedSource.dense_score.toFixed(3)}
                 </div>
               </div>
-              <div className="rounded-xl border border-[#ECE7DF] bg-[#FAF8F5] p-3 text-center">
-                <div className="text-[10px] font-semibold text-[#6B7280]">BM25 Sparse</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-[#D97706]">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+                <div className="text-[10px] font-semibold text-slate-500">BM25 Sparse</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-amber-600">
                   {selectedSource.bm25_score.toFixed(2)}
                 </div>
               </div>
-              <div className="rounded-xl border border-[#ECE7DF] bg-[#FAF8F5] p-3 text-center">
-                <div className="text-[10px] font-semibold text-[#6B7280]">FlashRank</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-indigo-700">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+                <div className="text-[10px] font-semibold text-slate-500">FlashRank</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-slate-800">
                   {(selectedSource.rerank_score * 100).toFixed(1)}%
                 </div>
               </div>
             </div>
 
-            {/* Kotaemon-Style Inline Highlighted Document / PDF Page Preview */}
             <div className="mt-5">
-              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#6B7280]">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500">
                 <span>Document Page Preview (Highlighted Proof)</span>
-                <span className="rounded bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10px] text-[#2E7D5B]">
+                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-[#0F766E]">
                   Page {selectedSource.page}
                 </span>
               </div>
-              <div className="mt-2 overflow-hidden rounded-2xl border border-[#DDD5C7] bg-[#FAF8F5] shadow-inner">
-                <div className="flex items-center justify-between border-b border-[#E7E0D6] bg-white px-3.5 py-2 text-[11px] font-semibold text-[#374151]">
+              <div className="mt-2 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                <div className="flex items-center justify-between border-b border-slate-200 bg-white px-3.5 py-2 text-[11px] font-semibold text-slate-700">
                   <span className="truncate">{selectedSource.doc_name}</span>
-                  <span className="shrink-0 text-[10px] text-[#6B7280]">{selectedSource.section}</span>
+                  <span className="shrink-0 text-[10px] text-slate-500">{selectedSource.section}</span>
                 </div>
-                <div className="p-4 text-xs leading-relaxed text-[#1F2937]">
-                  <p className="mb-2 text-[10px] text-[#9CA3AF] select-none">
+                <div className="p-4 text-xs leading-relaxed text-slate-800">
+                  <p className="mb-2 select-none text-[10px] text-slate-400">
                     [... preceding verified section context — p.{selectedSource.page} ...]
                   </p>
-                  <mark className="block rounded-xl border border-amber-300/80 bg-amber-100/80 px-3 py-2.5 text-[#1F2937] whitespace-pre-wrap">
+                  <mark className="block whitespace-pre-wrap rounded-xl border border-amber-300/80 bg-amber-100/80 px-3 py-2.5 text-slate-900">
                     {selectedSource.snippet}
                   </mark>
-                  <p className="mt-2 text-[10px] text-[#9CA3AF] select-none">
+                  <p className="mt-2 select-none text-[10px] text-slate-400">
                     [... end of retrieved chunk · corpus={selectedSource.corpus_type || "verified"} ...]
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="mt-auto pt-6 text-[11px] text-[#6B7280]">
+            <div className="mt-auto pt-6 text-[11px] text-slate-500">
               Scrubbed via MaskVault 2.0 (Presidio) prior to Qdrant indexing. Zero raw PII stored in vector memory.
             </div>
           </aside>

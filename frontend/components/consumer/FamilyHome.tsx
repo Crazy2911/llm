@@ -180,10 +180,10 @@ export function FamilyHome() {
           Icon: AlertTriangle,
         }
       : {
-          wrap: "border-[#D1E7DD] bg-gradient-to-br from-[#F0F9F4] via-white to-[#FAF8F5]",
-          badge: "bg-[#2E7D5B] text-white",
+          wrap: "border-slate-200 bg-white",
+          badge: "bg-[#0F766E] text-white",
           badgeText: "All Safe",
-          iconBg: "bg-[#DCFCE7] text-[#2E7D5B]",
+          iconBg: "bg-teal-50 text-[#0F766E]",
           Icon: CheckCircle2,
         };
 
@@ -207,7 +207,7 @@ export function FamilyHome() {
       <nav
         data-testid="parent-5tab-nav"
         aria-label="Family Workspace Tabs"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#ECE7DF] bg-white p-2 shadow-sm"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200/90 bg-white p-2 shadow-xs"
       >
         <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
           {(
@@ -228,8 +228,8 @@ export function FamilyHome() {
                 data-testid={`parent-tab-${key}`}
                 className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition ${
                   active
-                    ? "bg-[#2E7D5B] text-white shadow-sm"
-                    : "text-[#4B5563] hover:bg-[#FAF8F5] hover:text-[#1F2937]"
+                    ? "bg-[#0F766E] text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -339,37 +339,67 @@ export function FamilyHome() {
                   All quiet today. Caregiver check-ins, delivery handoffs, and safety alerts will appear here.
                 </div>
               ) : (
-                <div className="mt-4 space-y-2.5">
+                <div className="mt-4 space-y-2.5" data-testid="caregiver-timeline-list">
                   {alerts.slice(0, 3).map((a) => (
                     <div
                       key={a.id}
-                      className={`rounded-2xl border p-3.5 ${
+                      className={`rounded-2xl border border-l-4 p-3.5 ${
                         a.severity === "RED"
-                          ? "border-[#FECACA] bg-[#FEF2F2]"
+                          ? "border-rose-200 border-l-[#DC2626] bg-rose-50/45"
                           : a.severity === "AMBER"
-                          ? "border-[#FDE68A] bg-[#FFFBEB]"
-                          : "border-[#D1E7DD] bg-[#F0F9F4]"
+                          ? "border-amber-200 border-l-amber-500 bg-amber-50/45"
+                          : "border-slate-200 border-l-slate-300 bg-white"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#1F2937]">{a.title}</span>
-                        <span className="text-[10px] font-bold uppercase text-[#6B7280]">{a.severity}</span>
+                        <span className="text-xs font-bold text-slate-900">{a.title}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            a.severity === "RED"
+                              ? "bg-rose-100 text-[#DC2626]"
+                              : a.severity === "AMBER"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {a.severity === "GREEN" ? "Routine" : a.severity}
+                        </span>
                       </div>
-                      <p className="mt-1 text-xs text-[#4B5563] line-clamp-2">{a.detail}</p>
+                      <p className="mt-1 text-xs text-slate-600 line-clamp-2">{a.detail}</p>
                     </div>
                   ))}
-                  {careFeed.slice(0, 3).map((c: any) => (
-                    <div
-                      key={c.id}
-                      className="flex items-start justify-between gap-2 rounded-2xl border border-[#ECE7DF] bg-[#FAF8F5] px-4 py-3 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-[#1F2937]">{c.actor}</span>
-                        <p className="mt-0.5 text-[#4B5563]">{c.message}</p>
+                  {careFeed.slice(0, 4).map((c: any) => {
+                    const txt = `${c.actor || ""} ${c.message || ""} ${c.status || ""}`.toLowerCase();
+                    const isFlagged =
+                      c.severity === "AMBER" ||
+                      c.severity === "RED" ||
+                      Number(c.delay_minutes || 0) > 0 ||
+                      /(delay|late|stuck|missed|alert|high|low|warning|out of range|flagged)/.test(txt);
+                    return (
+                      <div
+                        key={c.id}
+                        data-testid={isFlagged ? "timeline-entry-flagged" : "timeline-entry-routine"}
+                        className={`flex items-start justify-between gap-2 rounded-2xl border border-l-4 px-4 py-3 text-xs ${
+                          isFlagged
+                            ? "border-amber-200 border-l-amber-500 bg-amber-50/40"
+                            : "border-slate-200 border-l-slate-300 bg-white"
+                        }`}
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{c.actor}</span>
+                            {isFlagged && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                Attention
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-slate-600">{c.message}</p>
+                        </div>
+                        <span className="shrink-0 text-[10px] font-semibold text-slate-500">{c.time}</span>
                       </div>
-                      <span className="shrink-0 text-[10px] font-semibold text-[#6B7280]">{c.time}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

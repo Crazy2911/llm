@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
-  CloudSun,
   Loader2,
   Mic,
   MicOff,
@@ -49,47 +48,36 @@ const QUICK_TILES: Array<{
 }> = [
   {
     id: "story",
-    label: { "en-IN": "Story", "hi-IN": "कहानी", "te-IN": "కథ" },
+    label: { "en-IN": "Tell Story", "hi-IN": "कहानी सुनाएँ", "te-IN": "కథ చెప్పు" },
     transcript: {
       "en-IN": "Record a bedtime story for Aarav",
       "hi-IN": "आरव के लिए कहानी सुनाना है",
       "te-IN": "ఆరవ్ కోసం కథ చెప్తాను",
     },
     icon: BookOpen,
-    style: "bg-[#14532D] hover:bg-[#166534] text-white border-[#14532D]",
+    style: "bg-[#0F766E] hover:bg-[#0D625C] text-white border-[#0F766E]",
   },
   {
     id: "medicines",
-    label: { "en-IN": "Medicines", "hi-IN": "दवाई", "te-IN": "మందులు" },
+    label: { "en-IN": "My Medicines", "hi-IN": "मेरी दवाई", "te-IN": "నా మందులు" },
     transcript: {
       "en-IN": "Read my medicines for today",
       "hi-IN": "आज की दवाई बताओ",
       "te-IN": "ఈరోజు మందులు చెప్పు",
     },
     icon: Pill,
-    style: "bg-[#1E3A8A] hover:bg-[#1E40AF] text-white border-[#1E3A8A]",
-  },
-  {
-    id: "weather",
-    label: { "en-IN": "Weather", "hi-IN": "मौसम", "te-IN": "వాతావరణం" },
-    transcript: {
-      "en-IN": "Check weather and heat today",
-      "hi-IN": "आज मौसम कैसा है",
-      "te-IN": "ఈరోజు వాతావరణం ఎలా ఉంది",
-    },
-    icon: CloudSun,
-    style: "bg-[#92400E] hover:bg-[#B45309] text-white border-[#92400E]",
+    style: "bg-slate-800 hover:bg-slate-900 text-white border-slate-800",
   },
   {
     id: "help",
-    label: { "en-IN": "Emergency Help", "hi-IN": "आपात मदद", "te-IN": "సహాయం" },
+    label: { "en-IN": "Call for Help", "hi-IN": "मदद बुलाएँ", "te-IN": "సహాయం కావాలి" },
     transcript: {
       "en-IN": "Emergency help call Rahul right now",
       "hi-IN": "मदद चाहिए राहुल को बुलाओ",
       "te-IN": "సహాయం కావాలి రాహుల్‌కు ఫోన్ చేయండి",
     },
     icon: AlertTriangle,
-    style: "bg-[#991B1B] hover:bg-[#B91C1C] text-white border-[#991B1B]",
+    style: "bg-[#DC2626] hover:bg-[#B91C1C] text-white border-[#DC2626]",
   },
 ];
 
@@ -665,8 +653,8 @@ export function AmmaKiosk() {
           </div>
         )}
 
-        {/* 4 Giant >7:1 High-Contrast Picture Buttons (Every tap speaks confirmation aloud) */}
-        <div className="grid grid-cols-2 gap-3.5">
+        {/* 3 Oversized >7:1 High-Contrast Action Buttons (Zero Dashboard Clutter) */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {QUICK_TILES.map((tile) => {
             const Icon = tile.icon;
             return (
@@ -677,10 +665,10 @@ export function AmmaKiosk() {
                   e.stopPropagation();
                   executeVoiceIntent(tile.transcript[lang], lang);
                 }}
-                className={`flex flex-col items-center justify-center gap-2.5 rounded-3xl border-2 py-7 px-4 shadow-lg transition active:scale-95 ${tile.style}`}
+                className={`flex flex-col items-center justify-center gap-3 rounded-3xl border-2 py-8 px-4 shadow-lg transition active:scale-95 ${tile.style}`}
               >
-                <Icon className="h-11 w-11" />
-                <span className="text-xl font-black tracking-tight">{tile.label[lang]}</span>
+                <Icon className="h-12 w-12" />
+                <span className="text-2xl font-black tracking-tight">{tile.label[lang]}</span>
               </button>
             );
           })}

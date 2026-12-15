@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Download, Film, HeartHandshake, HeartPulse, Loader2, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import {
+  ChevronDown,
+  Download,
+  Film,
+  HeartHandshake,
+  HeartPulse,
+  Loader2,
+  LogOut,
+  PhoneCall,
+  QrCode,
+  Settings,
+  Zap,
+} from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { AuthProfile, clearAuthSession, getAuthProfile, hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
@@ -16,11 +28,13 @@ export function ParentHeader() {
   const xrayMode = useKutumbStore((s) => s.xrayMode);
   const setXrayMode = useKutumbStore((s) => s.setXrayMode);
   const familyOverview = useKutumbStore((s) => s.familyOverview);
+
   const [pairOpen, setPairOpen] = useState(false);
   const [iceOpen, setIceOpen] = useState(false);
-  const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [exportingDossier, setExportingDossier] = useState(false);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setProfile(getAuthProfile());
@@ -29,7 +43,19 @@ export function ParentHeader() {
     });
   }, []);
 
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [moreOpen]);
+
   const handleExportDossierPdf = async () => {
+    setMoreOpen(false);
     setExportingDossier(true);
     try {
       const dossier = await apiGet<any>("/api/rag/dossier");
@@ -106,6 +132,7 @@ export function ParentHeader() {
   };
 
   const handleSignOut = () => {
+    setMoreOpen(false);
     stopAllVoice();
     clearAuthSession();
     router.push("/");
@@ -113,124 +140,156 @@ export function ParentHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[#ECE7DF] bg-[#FAF8F5]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          {/* Warm Parent Brand + Active Signed-In Family Badge */}
-          <Link href="/parent" className="flex items-center gap-3 text-left">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2E7D5B] text-white shadow-sm">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Left: Clean Brand Identity + Family Name */}
+          <Link href="/parent" className="flex items-center gap-3 text-left min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0F766E] text-white shadow-sm">
               <HeartHandshake className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-lg font-bold tracking-tight text-[#1F2937]">KutumbOS</span>
+                <span className="text-lg font-bold tracking-tight text-slate-900">KutumbOS</span>
                 <span
                   data-testid="active-family-badge"
-                  className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#2E7D5B]"
+                  className="truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700"
                 >
-                  {profile?.family_name || "Kanuru Demo Family"}
+                  {profile?.family_name || "Sharma Family (Kanuru)"}
                 </span>
               </div>
-              <p className="text-xs text-[#6B7280]">
+              <p className="truncate text-xs text-slate-500">
                 {profile?.is_demo === false
-                  ? `${profile.parent_name} · ${profile.city}${profile.state ? `, ${profile.state}` : ""} (${
-                      profile.living_arrangement === "remote" ? "Remote Care" : "Same Home"
-                    })`
-                  : `${profile?.parent_name || "Rahul"} · Quiet circle of care for Amma & Aarav`}
+                  ? `${profile.parent_name} · ${profile.city}${profile.state ? `, ${profile.state}` : ""}`
+                  : `${profile?.parent_name || "Rahul"} · Circle of care for Amma & Aarav`}
               </p>
             </div>
           </Link>
 
-          {/* Right Controls: Emergency ICE, Export Dossier, Pair Devices (QR), Device Preview, Demo & Telemetry */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setIceOpen(true)}
-              data-testid="header-emergency-ice-btn"
-              className="flex items-center gap-1.5 rounded-full bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#B91C1C]"
-            >
-              <HeartPulse className="h-3.5 w-3.5" />
-              Emergency ICE
-            </button>
-
-            <button
-              onClick={handleExportDossierPdf}
-              disabled={exportingDossier}
-              data-testid="export-dossier-pdf-btn"
-              className="flex items-center gap-1.5 rounded-full border border-[#2E7D5B]/35 bg-white px-3.5 py-2 text-xs font-semibold text-[#2E7D5B] transition hover:bg-emerald-50 disabled:opacity-50"
-            >
-              {exportingDossier ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-              Export Family Dossier (PDF)
-            </button>
-
-            <button
-              onClick={() => setPairOpen(true)}
-              data-testid="pair-devices-btn"
-              className="flex items-center gap-1.5 rounded-full border border-[#2E7D5B]/35 bg-emerald-50/80 px-3.5 py-2 text-xs font-semibold text-[#2E7D5B] transition hover:bg-emerald-100"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-              Pair Family Devices (QR)
-            </button>
-
-            {/* Subtle Preview Device View dropdown for solo laptop testing */}
-            <div className="relative">
+          {/* Right: ONLY 2 Visible Controls — [⚙ More ▾] + [🔴 Emergency ICE] */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            {/* Consolidated More Menu */}
+            <div className="relative" ref={menuRef}>
               <button
-                onClick={() => setPreviewMenuOpen(!previewMenuOpen)}
-                data-testid="preview-device-btn"
-                className="flex items-center gap-1.5 rounded-full border border-[#DFD8CC] bg-white px-3.5 py-2 text-xs font-semibold text-[#4B5563] transition hover:border-[#2E7D5B]/40 hover:text-[#1F2937]"
+                type="button"
+                onClick={() => setMoreOpen((v) => !v)}
+                data-testid="header-more-btn"
+                className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-slate-300 hover:bg-slate-50"
               >
-                <Smartphone className="h-3.5 w-3.5 text-[#6B7280]" />
-                Preview Device View
-                <ChevronDown className="h-3.5 w-3.5" />
+                {exportingDossier ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F766E]" />
+                ) : (
+                  <Settings className="h-3.5 w-3.5 text-slate-500" />
+                )}
+                <span>More</span>
+                <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition ${moreOpen ? "rotate-180" : ""}`} />
               </button>
-              {previewMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#ECE7DF] bg-white p-1.5 shadow-xl">
+
+              {moreOpen && (
+                <div
+                  data-testid="header-more-menu"
+                  className="absolute right-0 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl"
+                >
+                  <button
+                    type="button"
+                    onClick={handleExportDossierPdf}
+                    disabled={exportingDossier}
+                    data-testid="export-dossier-pdf-btn"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4 text-[#0F766E]" />
+                    <span>Export Family Dossier (PDF)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setPairOpen(true);
+                    }}
+                    data-testid="pair-devices-btn"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    <QrCode className="h-4 w-4 text-[#0F766E]" />
+                    <span>Pair Family Devices (QR)</span>
+                  </button>
+
+                  <div className="my-1 border-t border-slate-100" />
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Preview Device Views
+                  </div>
+
                   <Link
                     href="/amma"
-                    onClick={() => setPreviewMenuOpen(false)}
+                    onClick={() => setMoreOpen(false)}
                     data-testid="preview-amma-link"
-                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-[#1F2937] hover:bg-[#FAF8F5]"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                   >
-                    <PhoneCall className="h-4 w-4 text-[#2E7D5B]" />
+                    <PhoneCall className="h-4 w-4 text-[#0F766E]" />
                     <div>
                       <div>Amma&apos;s Voice Kiosk</div>
-                      <div className="text-[10px] font-normal text-[#6B7280]">/amma · PIN 1234 to exit</div>
+                      <div className="text-[10px] font-normal text-slate-500">/amma · Elder Voice OS</div>
                     </div>
                   </Link>
+
                   <Link
                     href="/aarav"
-                    onClick={() => setPreviewMenuOpen(false)}
+                    onClick={() => setMoreOpen(false)}
                     data-testid="preview-aarav-link"
-                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-[#1F2937] hover:bg-[#FAF8F5]"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                   >
-                    <Film className="h-4 w-4 text-[#D97706]" />
+                    <Film className="h-4 w-4 text-amber-600" />
                     <div>
-                      <div>Aarav&apos;s Storybook Cinema</div>
-                      <div className="text-[10px] font-normal text-[#6B7280]">/aarav · PIN 1234 to exit</div>
+                      <div>Aarav&apos;s Storybook Tablet</div>
+                      <div className="text-[10px] font-normal text-slate-500">/aarav · Stories &amp; StudyBuddy</div>
                     </div>
                   </Link>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setXrayMode(!xrayMode);
+                    }}
+                    data-testid="xray-toggle-btn"
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Zap className="h-4 w-4 text-amber-600" />
+                      <span>Dev / Judge Mode</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        xrayMode ? "bg-slate-900 text-cyan-300" : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {xrayMode ? "ON" : "OFF"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    data-testid="sign-out-btn"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Sign Out</span>
+                  </button>
                 </div>
               )}
             </div>
 
+            {/* Emergency ICE — Red, Alone, Highest Visual Hierarchy */}
             <button
-              onClick={() => setXrayMode(!xrayMode)}
-              data-testid="xray-toggle-btn"
-              className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
-                xrayMode
-                  ? "border-slate-800 bg-[#0F172A] text-cyan-300 shadow-md"
-                  : "border-[#DFD8CC] bg-white text-[#4B5563] hover:border-[#2E7D5B]/50 hover:text-[#1F2937]"
-              }`}
+              type="button"
+              onClick={() => setIceOpen(true)}
+              data-testid="header-emergency-ice-btn"
+              className="flex items-center gap-1.5 rounded-full bg-[#DC2626] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#B91C1C]"
             >
-              <Zap className={`h-3.5 w-3.5 ${xrayMode ? "text-amber-400" : "text-[#D97706]"}`} />
-              Demo &amp; Telemetry
-            </button>
-
-            <button
-              onClick={handleSignOut}
-              data-testid="sign-out-btn"
-              className="flex items-center gap-1.5 rounded-full border border-[#DFD8CC] bg-white px-3 py-2 text-xs font-semibold text-[#6B7280] transition hover:border-rose-300 hover:bg-rose-50 hover:text-[#DC2626]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              <HeartPulse className="h-4 w-4" />
+              <span>Emergency ICE</span>
             </button>
           </div>
         </div>

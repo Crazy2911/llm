@@ -60,9 +60,9 @@ export function AuthScreen() {
   const router = useRouter();
   const [tab, setTab] = useState<"signin" | "register">("signin");
 
-  // Sign-In state
+  // Sign-In state (pre-filled with both demo credentials so clicking Sign In works immediately with zero friction)
   const [email, setEmail] = useState("rahul@kutumbos.demo");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState("kanuru2026");
 
   // 4-Step Dynamic Onboarding Wizard state
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);

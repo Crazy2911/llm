@@ -186,6 +186,7 @@ export function RAGLabPanel() {
             {ingestResult?.grounded_answer && (
               <GroundedAnswer
                 data={ingestResult.grounded_answer}
+                defaultExpanded={true}
                 title={`Cited Answer over ${ingestResult.ingestion?.doc_name}`}
               />
             )}
@@ -260,6 +261,7 @@ export function RAGLabPanel() {
         {refusalResult && (
           <GroundedAnswer
             data={refusalResult}
+            defaultExpanded={true}
             title="One-Click Hallucination Refusal Gate Verification (Out-of-Context Query)"
           />
         )}
@@ -303,6 +305,7 @@ export function RAGLabPanel() {
 
               <GroundedAnswer
                 data={compareResult.grounded_rag}
+                defaultExpanded={true}
                 title="Grounded Hybrid RAG (Qdrant + BM25 + FlashRank)"
               />
             </div>

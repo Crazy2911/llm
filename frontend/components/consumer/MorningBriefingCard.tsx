@@ -1,10 +1,34 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, RefreshCw, Sun, Volume2 } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  Brain,
+  CloudSun,
+  FileKey2,
+  Landmark,
+  Loader2,
+  Pill,
+  RefreshCw,
+  Sun,
+  Volume2,
+} from "lucide-react";
 import { apiGet, mediaUrl } from "@/lib/api";
 import { playManagedAudio, speakBrowserText, stopAllVoice } from "@/lib/tts";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
+
+function iconForCategory(category: string, isAlert: boolean) {
+  const low = category.toLowerCase();
+  const cls = `h-4 w-4 shrink-0 ${isAlert ? "text-amber-600" : "text-[#0F766E]"}`;
+  if (low.includes("med") || low.includes("మందు") || low.includes("दवा")) return <Pill className={cls} />;
+  if (low.includes("lab") || low.includes("ల్యాబ్") || low.includes("लैब")) return <Activity className={cls} />;
+  if (low.includes("vault") || low.includes("పాలసీ") || low.includes("पॉलिसी")) return <FileKey2 className={cls} />;
+  if (low.includes("smriti") || low.includes("స్మృతి") || low.includes("स्मृति")) return <Brain className={cls} />;
+  if (low.includes("weather") || low.includes("వాతావరణం") || low.includes("मौसम")) return <CloudSun className={cls} />;
+  if (low.includes("scheme") || low.includes("పథకా") || low.includes("योजना")) return <Landmark className={cls} />;
+  return isAlert ? <AlertTriangle className={cls} /> : <Sun className={cls} />;
+}
 
 export function MorningBriefingCard() {
   const [lang, setLang] = useState<"en" | "te" | "hi">("en");
@@ -40,28 +64,44 @@ export function MorningBriefingCard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang]);
 
+  const highlights: any[] = briefing?.highlights || [];
+  const alertCount = highlights.filter((h) => h.severity === "AMBER" || h.severity === "RED").length;
+
+  // Concise 1-line TL;DR (does NOT repeat the 6 cards word-for-word!)
+  const tldr =
+    lang === "te"
+      ? alertCount > 0
+        ? `ఈరోజు ${alertCount} అంశంపై దృష్టి అవసరం — మిగతావన్నీ సురక్షితం.`
+        : "ఈరోజు కుటుంబం అంతా సురక్షితంగా ఉంది."
+      : lang === "hi"
+      ? alertCount > 0
+        ? `आज ${alertCount} विषय पर ध्यान आवश्यक है — बाकी सब सामान्य है।`
+        : "आज परिवार में सब कुछ सामान्य और सुरक्षित है।"
+      : alertCount > 0
+      ? `${alertCount} item${alertCount === 1 ? "" : "s"} need attention today — everything else is on track.`
+      : "All daily checks clear across meds, weather, policies, and schemes.";
+
   return (
     <section
       data-testid="morning-briefing-card"
-      className="warm-card rounded-3xl border border-[#F3E2B8] bg-gradient-to-br from-[#FFFDF7] via-white to-[#F0F9F4] p-6"
+      className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4"
     >
+      {/* Compact Header + 1-Line TL;DR + Listen Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#FEF3C7] text-[#D97706]">
-            <Sun className="h-6 w-6" />
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-[#0F766E]">
+            <Sun className="h-5 w-5" />
           </div>
-          <div>
-            <h2 className="text-base font-bold text-[#1F2937]">
-              Proactive Morning Family Briefing
-            </h2>
-            <p className="text-xs text-[#6B7280]">
-              Daily 7:30 AM sweep across doses, refills, labs, policy renewals, weather &amp; schemes
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-900">Morning Briefing</h2>
+            <p data-testid="briefing-spoken-summary" className="truncate text-xs text-slate-600">
+              {tldr}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-full border border-[#E7E0D6] bg-white p-0.5 text-xs">
+          <div className="flex rounded-full border border-slate-200 bg-slate-50 p-0.5 text-xs">
             {(
               [
                 ["en", "EN"],
@@ -77,8 +117,8 @@ export function MorningBriefingCard() {
                   setLang(code);
                   loadBriefing(code, false);
                 }}
-                className={`rounded-full px-3 py-1 font-bold transition ${
-                  lang === code ? "bg-[#2E7D5B] text-white" : "text-[#4B5563] hover:text-[#1F2937]"
+                className={`rounded-full px-3 py-1 font-semibold transition ${
+                  lang === code ? "bg-[#0F766E] text-white" : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 {lbl}
@@ -91,16 +131,16 @@ export function MorningBriefingCard() {
             disabled={loading}
             onClick={() => loadBriefing(lang, true)}
             data-testid="briefing-audio-btn"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#2E7D5B] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#24664A] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#0F766E] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0D625C] disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Volume2 className="h-3.5 w-3.5" />}
-            {speaking ? "Playing..." : "Listen (Edge-TTS)"}
+            {speaking ? "Playing..." : "Listen"}
           </button>
 
           <button
             type="button"
             onClick={() => loadBriefing(lang, false)}
-            className="rounded-full border border-[#E7E0D6] bg-white p-1.5 text-[#4B5563] hover:text-[#1F2937]"
+            className="rounded-full border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-800"
             title="Refresh Briefing"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -108,41 +148,45 @@ export function MorningBriefingCard() {
         </div>
       </div>
 
-      {briefing?.spoken_summary && (
-        <div
-          data-testid="briefing-spoken-summary"
-          className="mt-4 rounded-2xl border border-[#F3E2B8] bg-white px-4 py-3 text-xs font-semibold leading-relaxed text-[#1F2937]"
-        >
-          {briefing.spoken_summary}
+      {/* Scannable Cards: Neutral White/Gray for FYI, Amber STRICTLY for Real Alerts */}
+      {highlights.length > 0 && (
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {highlights.map((h: any, idx: number) => {
+            const isAlert = h.severity === "AMBER" || h.severity === "RED";
+            return (
+              <div
+                key={idx}
+                className={`rounded-2xl border p-3.5 text-xs transition ${
+                  isAlert
+                    ? "border-amber-200 bg-amber-50/50"
+                    : "border-slate-200/80 bg-slate-50/60"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                    {iconForCategory(String(h.category || ""), isAlert)}
+                    <span className="truncate">{h.category}</span>
+                  </div>
+                  {isAlert && (
+                    <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      Attention
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 leading-relaxed text-slate-600">{h.text}</p>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {briefing?.highlights?.length > 0 && (
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {briefing.highlights.map((h: any, idx: number) => (
-            <div
-              key={idx}
-              className={`rounded-2xl border p-3 text-xs ${
-                h.severity === "AMBER"
-                  ? "border-[#FDE68A] bg-[#FFFBEB]"
-                  : "border-[#D1E7DD] bg-[#F0F9F4]/60"
-              }`}
-            >
-              <div className="font-bold text-[#1F2937]">{h.category}</div>
-              <p className="mt-1 text-[#4B5563] leading-relaxed">{h.text}</p>
-            </div>
-          ))}
-        </div>
-      )}
-
+      {/* Collapsed 1-Line Citation Strip by Default */}
       {briefing?.rag_grounding && (
-        <div className="mt-4">
-          <GroundedAnswer
-            data={briefing.rag_grounding}
-            title="Cited Daily Care Guidance"
-            showTrace={false}
-          />
-        </div>
+        <GroundedAnswer
+          data={briefing.rag_grounding}
+          defaultExpanded={false}
+          title="Cited Daily Care Guidance"
+        />
       )}
     </section>
   );

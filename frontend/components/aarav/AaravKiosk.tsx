@@ -170,23 +170,27 @@ export function AaravKiosk() {
   return (
     <div
       data-testid="aarav-kiosk-screen"
-      className="min-h-screen bg-gradient-to-b from-[#FFF9EC] via-[#FAF8F5] to-[#F3F0FF] pb-32 text-[#1F2937]"
+      className="min-h-screen bg-gradient-to-b from-[#FEF9C3] via-[#FFFBEB] to-[#E0F2FE] pb-32 text-slate-900"
     >
       {/* Discreet Parent PIN Exit Lock (ONLY exit back to /parent) */}
       <ParentPinExitButton />
 
       <div className="mx-auto max-w-5xl space-y-7 px-4 py-7 sm:px-6">
-        {/* Cheerful Child-Safe Header (ZERO medical/adult controls) */}
-        <header className="warm-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#F3E2B8] bg-white/95 p-5 sm:p-6">
+        {/* Playful Illustrated Kids Header (Completely Distinct from Adult Dashboard) */}
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-[32px] border-2 border-amber-300/80 bg-white/95 p-5 shadow-lg sm:p-6">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-[#FEF3C7] text-[#D97706]">
+            <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md">
               <Moon className="h-9 w-9" />
             </div>
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-[#1F2937] sm:text-3xl">
-                {childName}&apos;s Storytime &amp; Play
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-3 py-0.5 text-[11px] font-black text-sky-800">
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                Kids Adventure Tablet
+              </div>
+              <h1 className="mt-1 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+                {childName}&apos;s Storytime &amp; Study Club
               </h1>
-              <p data-testid="aarav-buddy-message" className="mt-1 text-sm font-medium text-[#57534E]">
+              <p data-testid="aarav-buddy-message" className="mt-0.5 text-sm font-semibold text-slate-600">
                 {buddyMessage}
               </p>
             </div>
