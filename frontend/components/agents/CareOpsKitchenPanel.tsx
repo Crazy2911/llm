@@ -6,8 +6,9 @@ import { apiGet, apiPatch, apiPost, apiPostForm } from "@/lib/api";
 import { CaregiverEntry, FamilyMember, updateCachedProfile } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { EditAllergensModal } from "@/components/consumer/EditAllergensModal";
+import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 
-export function CareOpsKitchenPanel() {
+export function CareOpsKitchenPanel({ consumerMode = false }: { consumerMode?: boolean } = {}) {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
   const familyOverview = useKutumbStore((s) => s.familyOverview);
   const isDemo = familyOverview?.is_demo !== false;
@@ -145,7 +146,7 @@ export function CareOpsKitchenPanel() {
               <Edit3 className="h-3.5 w-3.5" />
               Edit Allergens &amp; Diet
             </button>
-            {isDemo ? (
+            {isDemo && !consumerMode ? (
               <button
                 onClick={simulateDelay}
                 disabled={busy}
@@ -373,6 +374,13 @@ export function CareOpsKitchenPanel() {
                 </ul>
               </div>
             </div>
+            {mealPlan.rag_grounding && (
+              <GroundedAnswer
+                data={mealPlan.rag_grounding}
+                dark
+                title="Cited ICMR-NIN Dietary Guidelines for Indians"
+              />
+            )}
           </div>
         )}
       </div>

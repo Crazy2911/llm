@@ -1,0 +1,29 @@
+[
+  {
+    "doc_name": "ICMR-NIN Dietary Guidelines for Indians (2024 Edition)",
+    "page_number": 42,
+    "section": "Guideline 5 & 9 — Type 2 Diabetes Glycemic Load & Millets/Dal",
+    "effective_date": "2024-05-08",
+    "state": "All India",
+    "corpus_type": "nutrition_guideline",
+    "text": "ICMR-NIN Recommendation for Type 2 Diabetes (T2DM): Replace refined white rice and maida with low-glycemic-index whole grains (steel-cut oats, jowar/ragi millets, whole-wheat phulka/chapati) paired with pulses (yellow moong dal, toor dal) and non-starchy green vegetables (palak/spinach, lauki, bhindi, cucumber). Combine complex carbohydrates with protein (paneer, unsweetened curd/dahi, dal) to blunt post-prandial glucose spikes and limit added sugars to zero."
+  },
+  {
+    "doc_name": "ICMR-NIN Dietary Guidelines for Indians (2024 Edition)",
+    "page_number": 58,
+    "section": "Guideline 10 — Sodium Restriction for Hypertension & Senior Hydration",
+    "effective_date": "2024-05-08",
+    "state": "All India",
+    "corpus_type": "nutrition_guideline",
+    "text": "ICMR-NIN Sodium & Hypertension Cap: Restrict total sodium intake to below 2,000 mg/day (< 5 grams total salt/day) for adults with Hypertension. Avoid commercial pickles (achaar), papads, packaged chutneys, and excess table salt; flavor Indian dishes naturally with fresh coriander (dhania), roasted cumin (jeera), turmeric, ginger, and lemon juice. Older adults taking diuretics during hot summers require steady oral fluid hydration alongside potassium-rich vegetables unless restricted by a nephrologist."
+  },
+  {
+    "doc_name": "ICMR-NIN Dietary Guidelines for Indians (2024 Edition)",
+    "page_number": 74,
+    "section": "Guideline 4 — Pediatric Nutrition & Food Allergen Exclusion Safety",
+    "effective_date": "2024-05-08",
+    "state": "All India",
+    "corpus_type": "nutrition_guideline",
+    "text": "ICMR-NIN Child Nutrition & Allergen Safety: Growing school-age children require nutrient-dense meals combining protein (dal, paneer, curd, eggs if non-allergic), iron-rich greens, and fruits. When a child has a documented food allergy (such as Peanuts / groundnut / palli pachadi, Tree Nuts, Milk/Dairy, Eggs, Wheat/Gluten, Soy, Fish, or Shellfish), strictly eliminate the allergen and cross-contaminated chutneys/oils from the shared family meal base."
+  }
+]

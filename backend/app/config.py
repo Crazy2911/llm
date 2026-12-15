@@ -21,6 +21,30 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # =========================================================================
+    # Free-Frontier ($0/month) AI & Cloud Stack (Primary in v2-free-frontier)
+    # =========================================================================
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_embed_model: str = "gemini-embedding-001"
+
+    groq_api_key: str = ""
+    groq_whisper_model: str = "whisper-large-v3-turbo"
+    groq_llm_model: str = "llama-3.3-70b-versatile"
+
+    supabase_url: str = ""
+    supabase_service_key: str = ""
+    supabase_audio_bucket: str = "kutumbos-audio"
+    supabase_media_bucket: str = "kutumbos-media"
+
+    resend_api_key: str = ""
+    resend_from_email: str = "KutumbOS Safety <onboarding@resend.dev>"
+
+    # Qdrant Vector DB (set QDRANT_URL for Qdrant Cloud; omit for zero-setup local persistence)
+    qdrant_url: str = ""
+    qdrant_api_key: str = ""
+    qdrant_collection: str = "kutumbos_rag_chunks"
+
     use_aws: bool = False
     demo_resilience_mode: bool = True
     external_api_timeout_sec: float = 4.0

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Film, HeartHandshake, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { ChevronDown, Download, Film, HeartHandshake, Loader2, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { apiGet } from "@/lib/api";
 import { AuthProfile, clearAuthSession, getAuthProfile, hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { stopAllVoice } from "@/lib/tts";
@@ -15,6 +16,7 @@ export function ParentHeader() {
   const setXrayMode = useKutumbStore((s) => s.setXrayMode);
   const [pairOpen, setPairOpen] = useState(false);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
+  const [exportingDossier, setExportingDossier] = useState(false);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
 
   useEffect(() => {
@@ -23,6 +25,82 @@ export function ParentHeader() {
       if (p) setProfile(p);
     });
   }, []);
+
+  const handleExportDossierPdf = async () => {
+    setExportingDossier(true);
+    try {
+      const dossier = await apiGet<any>("/api/rag/dossier");
+      const { jsPDF } = await import("jspdf");
+      const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+      const pageW = pdf.internal.pageSize.getWidth();
+      let y = 44;
+      const margin = 40;
+      const maxW = pageW - margin * 2;
+
+      const writeBlock = (text: string, size = 10, bold = false) => {
+        pdf.setFont("helvetica", bold ? "bold" : "normal");
+        pdf.setFontSize(size);
+        const lines = pdf.splitTextToSize(text, maxW);
+        for (const ln of lines) {
+          if (y > 780) {
+            pdf.addPage();
+            y = 44;
+          }
+          pdf.text(ln, margin, y);
+          y += size + 4;
+        }
+      };
+
+      writeBlock(`KutumbOS Grounded Family Care Dossier — ${dossier.family_name}`, 15, true);
+      writeBlock(`Generated: ${dossier.generated_at} | ${dossier.disclaimer}`, 9, false);
+      y += 10;
+
+      writeBlock("1. Audited Prescriptions & Clinical Safety", 12, true);
+      if (dossier.discharge_audit?.summary) {
+        writeBlock(dossier.discharge_audit.summary, 10, false);
+        for (const d of dossier.discharge_audit.duplicate_salts || []) {
+          writeBlock(`- DUPLICATE SALT (${d.generic_salt}): ${d.home_brand} + ${d.discharge_brand} — ${d.action}`, 9.5, false);
+        }
+      } else {
+        writeBlock("No prescriptions audited yet.", 9.5, false);
+      }
+      y += 8;
+
+      writeBlock("2. Flagged Hospital Bill Overcharges", 12, true);
+      if (dossier.bill_audit) {
+        writeBlock(
+          `Invoice Date: ${dossier.bill_audit.bill_date || "N/A"} | Potential Savings: Rs ${Number(
+            dossier.bill_audit.potential_savings_inr || 0
+          ).toLocaleString("en-IN")}`,
+          10,
+          false
+        );
+        for (const f of dossier.bill_audit.flagged_items || []) {
+          writeBlock(`- ${f.description} (${f.issue_type}): Rs ${f.overcharge_inr || f.total || 0}`, 9.5, false);
+        }
+      } else {
+        writeBlock("No hospital bills audited yet.", 9.5, false);
+      }
+      y += 8;
+
+      writeBlock("3. Matched Government Welfare Schemes", 12, true);
+      for (const s of dossier.matched_schemes || []) {
+        writeBlock(`- ${s.title || s.name}: ${s.benefit || s.match_reason || ""}`, 9.5, false);
+      }
+      y += 8;
+
+      writeBlock("4. Numbered Source Bibliography (Hybrid Qdrant + BM25 + FlashRank)", 12, true);
+      for (const b of dossier.bibliography || []) {
+        writeBlock(`[${b.citation_num}] ${b.doc_name} (Page ${b.page}, ${b.section}) — ${b.snippet}`, 8.5, false);
+      }
+
+      pdf.save("kutumbos_grounded_family_dossier.pdf");
+    } catch {
+      // ignore export error gracefully
+    } finally {
+      setExportingDossier(false);
+    }
+  };
 
   const handleSignOut = () => {
     stopAllVoice();
@@ -61,6 +139,16 @@ export function ParentHeader() {
 
           {/* Right Controls: Pair Devices (QR), Subtle Device Preview, Developer X-Ray Mode */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleExportDossierPdf}
+              disabled={exportingDossier}
+              data-testid="export-dossier-pdf-btn"
+              className="flex items-center gap-1.5 rounded-full border border-[#2E7D5B]/35 bg-white px-3.5 py-2 text-xs font-semibold text-[#2E7D5B] transition hover:bg-emerald-50 disabled:opacity-50"
+            >
+              {exportingDossier ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              Export Family Dossier (PDF)
+            </button>
+
             <button
               onClick={() => setPairOpen(true)}
               data-testid="pair-devices-btn"
@@ -121,7 +209,7 @@ export function ParentHeader() {
               }`}
             >
               <Zap className={`h-3.5 w-3.5 ${xrayMode ? "text-amber-400" : "text-[#D97706]"}`} />
-              Developer X-Ray Mode
+              Demo &amp; Telemetry
             </button>
 
             <button

@@ -432,59 +432,30 @@ class KathaPulseAgent(BaseAgent):
             metadata={"z_composite": z_comp, "acute_cliff": acute_cliff, "clinical_status": clinical_label},
         )
 
-        # 5. Generate 3-6 Crisp Illustrated Storybook Panels:
-        #    1) Primary: Amazon Bedrock (`amazon.titan-image-generator-v2:0`) when USE_AWS=true
-        #    2) Secondary: FLUX.1-schnell via HF_TOKEN or Cloudflare Workers AI when configured
-        #    3) Offline crisp storybook illustrations (unique per story/scene — never blurry starfields!)
+        # 5. Generate 3-6 Crisp 1024x576 Illustrated Storybook Panels ($0/month Free-Frontier Stack):
+        #    1) Primary: Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`)
+        #    2) Fallback: Bundled high-resolution watercolor storybook assets (`backend/assets/story_themes/*.png`)
         import logging
+        from services.cloudflare_service import cloudflare_image_service
+        from services.supabase_service import supabase_service
 
         logger = logging.getLogger("kutumbos.kathapulse")
         panels: list[StorybookPanel] = []
         panel_png_bytes_list: list[bytes] = []
         img_tool_used = "Crisp Storybook Illustration Assets"
 
-        from app.config import settings as _cfg
-
-        # Generate panels cleanly in parallel where possible, logging exact exceptions on any provider failure
         async def _gen_one_panel(idx: int, sc: dict[str, str]) -> tuple[bytes, str, str]:
             cap = sc["caption"]
             sp = sc["prompt"]
-            # 1. Primary: Amazon Bedrock Titan Image Generator v2 (when USE_AWS=true)
-            if _cfg.use_aws and providers.aws_image_gen is not None:
-                try:
-                    data, ext = await providers.aws_image_gen.generate_panel(resolved_title, cap, sp, idx + 1)
-                    return data, ext, "AWS Bedrock Titan Image Generator v2"
-                except Exception as exc:
-                    logger.warning("KathaPulse Bedrock image failed (panel %d): %s", idx + 1, exc)
+            # 1. Primary: Cloudflare Workers AI FLUX.1-schnell (1024x576)
+            if generate_flux_scenes and cloudflare_image_service.is_configured:
+                cf_img = await cloudflare_image_service.generate_scene_png(sp, width=1024, height=576)
+                if cf_img:
+                    return cf_img, "png", "Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)"
 
-            # 2. Secondary: FLUX.1 [schnell] via HF_TOKEN or Cloudflare Workers AI
-            if generate_flux_scenes and _cfg.hf_token:
-                try:
-                    import httpx
-
-                    async with httpx.AsyncClient(timeout=30.0) as hc:
-                        hr = await hc.post(
-                            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-                            headers={"Authorization": f"Bearer {_cfg.hf_token}"},
-                            json={"inputs": sp[:450]},
-                        )
-                        if hr.status_code == 200 and len(hr.content) > 2048:
-                            return hr.content, "png", "Hugging Face FLUX.1-schnell"
-                        logger.warning("HF FLUX.1-schnell HTTP %s: %s", hr.status_code, hr.text[:160])
-                except Exception as exc:
-                    logger.warning("HF FLUX.1-schnell failed (panel %d): %s", idx + 1, exc)
-
-            if generate_flux_scenes and cloudflare_configured():
-                try:
-                    cf_img = await generate_flux_scene_image(sp)
-                    if cf_img:
-                        return cf_img, "png", "Cloudflare FLUX.1-schnell"
-                except Exception as exc:
-                    logger.warning("Cloudflare FLUX.1-schnell failed (panel %d): %s", idx + 1, exc)
-
-            # 3. Crisp distinct bundled storybook artwork fallback
+            # 2. Crisp bundled 1024x576 storybook artwork fallback
             data, ext = await providers.image_gen.generate_panel(resolved_title, cap, sp, idx + 1)
-            return data, ext, "Crisp Storybook Illustration Assets"
+            return data, ext, "Bundled 1024x576 Storybook Themes"
 
         gen_results = await asyncio.gather(
             *(_gen_one_panel(idx, sc) for idx, sc in enumerate(planned_scenes))
@@ -496,7 +467,7 @@ class KathaPulseAgent(BaseAgent):
             img_tool_used = tool_lbl
             panel_png_bytes_list.append(img_data)
             ctype = "image/png" if ext == "png" else "image/jpeg"
-            url = await providers.blob.save_blob(
+            url = await supabase_service.upload_media(
                 f"storybooks/{sess_id}_panel_{idx + 1}.{ext}", img_data, ctype
             )
             panels.append(
@@ -522,6 +493,7 @@ class KathaPulseAgent(BaseAgent):
             panels=panels,
         )
         app_state.storybooks.insert(0, storybook)
+        await supabase_service.save_story("demo_kanuru_family", storybook.model_dump())
 
         if has_real_voice:
             dur_lbl = f"{float(audio_duration_sec or metrics.total_duration_sec):.1f}s"
@@ -595,6 +567,7 @@ class KathaPulseAgent(BaseAgent):
         duration_sec: Optional[float] = None,
         words: Optional[list[WordTimestamp]] = None,
         domino_id: Optional[str] = None,
+        defer_movie_stitch: bool = False,
     ) -> dict[str, Any]:
         """
         Store Grandma's real recorded audio under `backend/.state/audio/{story_id}.{ext}`
@@ -640,28 +613,18 @@ class KathaPulseAgent(BaseAgent):
         if not measured_dur or measured_dur <= 0:
             measured_dur = round(max(2.0, len(audio_bytes) / 16000.0), 2)
 
-        # Default local streaming URL; upgrade to S3 presigned URL when USE_AWS=true
+        # Upload recorded voice to Supabase Storage (with local streaming URL fallback)
+        from services.groq_service import groq_service
+        from services.supabase_service import supabase_service
+
         recorded_url = f"/api/kathapulse/audio/{story_id}"
-        if settings.use_aws and providers.aws_blob is not None:
-            async def _aws_s3_upload() -> str:
-                return await providers.aws_blob.save_blob(
-                    f"audio/{story_id}.{ext}", audio_bytes, mime
-                )
-
-            async def _local_stream_url() -> str:
-                return f"/api/kathapulse/audio/{story_id}"
-
-            recorded_url, _ = await with_fallback(
-                _aws_s3_upload,
-                _local_stream_url,
-                agent_name=self.name,
-                primary_tool="AWS S3",
-                fallback_tool="Local AudioStream",
-                domino_id=domino_id,
-            )
+        if supabase_service.is_configured:
+            supa_url = await supabase_service.upload_media(f"audio/{story_id}.{ext}", audio_bytes, mime)
+            if supa_url.startswith("http"):
+                recorded_url = supa_url
 
         # Real Speech-to-Text fallback: NEVER inject hardcoded Vijayawada text when transcript is blank!
-        # If browser SpeechRecognition returned empty, transcribe via Cloudflare Workers AI (@cf/openai/whisper).
+        # Primary: Groq `whisper-large-v3-turbo` (Telugu/Hindi/English with word timestamps) -> Cloudflare Whisper fallback.
         from app.clients.cloudflare_ai import transcribe_audio_whisper
         from app.media.movie_builder import _probe_audio_duration
 
@@ -672,17 +635,38 @@ class KathaPulseAgent(BaseAgent):
         final_transcript = (transcript or "").strip()
         final_words = words
         if not final_transcript:
-            whisper_text = await transcribe_audio_whisper(audio_bytes, filename=f"{story_id}.{ext}")
-            if whisper_text:
-                final_transcript = whisper_text
+            groq_res = await groq_service.transcribe_audio(
+                audio_bytes,
+                filename=f"{story_id}.{ext}",
+                language=None if not language or language == "auto" else language,
+            )
+            if groq_res and groq_res.get("transcript"):
+                final_transcript = groq_res["transcript"]
+                if groq_res.get("words") and not final_words:
+                    final_words = [
+                        WordTimestamp(word=w["word"], start=w["start"], end=w["end"])
+                        for w in groq_res["words"]
+                    ]
                 await self.emit(
-                    tool_used="Cloudflare Workers AI (@cf/openai/whisper)",
-                    detail=f"Transcribed Amma's uploaded audio ({measured_dur:.1f}s): '{final_transcript[:85]}'",
+                    tool_used="Groq (whisper-large-v3-turbo)",
+                    detail=f"Transcribed voice story ({measured_dur:.1f}s): '{final_transcript[:85]}'",
                     severity=Severity.GREEN,
                     node_ids=["grandparent_savitri"],
                     domino_id=domino_id,
-                    model_tier="stt:cloudflare-whisper",
+                    model_tier="stt:groq-whisper",
                 )
+            else:
+                whisper_text = await transcribe_audio_whisper(audio_bytes, filename=f"{story_id}.{ext}")
+                if whisper_text:
+                    final_transcript = whisper_text
+                    await self.emit(
+                        tool_used="Cloudflare Workers AI (@cf/openai/whisper)",
+                        detail=f"Transcribed voice story ({measured_dur:.1f}s): '{final_transcript[:85]}'",
+                        severity=Severity.GREEN,
+                        node_ids=["grandparent_savitri"],
+                        domino_id=domino_id,
+                        model_tier="stt:cloudflare-whisper",
+                    )
 
         # Measure real FFmpeg-trimmed 16kHz mono WAV speech cadence (trims leading/trailing silence)
         import asyncio
@@ -714,7 +698,11 @@ class KathaPulseAgent(BaseAgent):
         result["has_real_voice"] = True
         result["audio_duration_sec"] = measured_dur
 
-        # 3-Tier Hybrid FFmpeg Movie matched 1:1 to Amma's exact voice duration + 12% lullaby bed + subtitles
+        # 3-Tier Hybrid FFmpeg Movie matched 1:1 to exact voice duration + 12% lullaby bed + subtitles
+        if defer_movie_stitch:
+            result["_panel_pngs_internal"] = panel_pngs
+            return result
+
         try:
             from app.media.movie_builder import build_storybook_movie
 

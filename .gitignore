@@ -5,6 +5,7 @@ __pycache__/
 backend/.venv/
 .pytest_cache/
 backend/.state/
+backend/data/qdrant/
 
 # Node / Next.js
 node_modules/

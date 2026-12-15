@@ -79,11 +79,18 @@ async def test_ffmpeg_cinema_movie_muxed_with_real_voice_and_6mo_forecast():
     assert mv_resp.headers.get("accept-ranges") == "bytes"
     assert len(mv_resp.content) > 20000
 
-    # 4. Verify explicit cinema endpoint respects trigger_luma=False ($0.00 cost)
+    # 4. Verify explicit cinema endpoint runs via FastAPI BackgroundTasks & exposes /api/cinema/status/{job_id}
     cin = client.post(
         "/api/cinema/generate",
-        json={"story_id": body["story_id"], "mode": "hybrid", "duration": "5s", "trigger_luma": False},
+        json={"story_id": body["story_id"], "mode": "hybrid", "duration": "5s", "async_render": True},
     )
     assert cin.status_code == 200
-    assert cin.json()["estimated_cost_usd"] == 0.0
-    assert cin.json()["status"] == "completed"
+    c_body = cin.json()
+    assert c_body["estimated_cost_usd"] == 0.0
+    assert c_body["status"] in ("queued", "running", "completed")
+    assert c_body["status_url"] == f"/api/cinema/status/{c_body['job_id']}"
+
+    st = client.get(c_body["status_url"])
+    assert st.status_code == 200
+    assert st.json()["status"] == "completed"
+    assert st.json()["movie_url"].endswith(".mp4")

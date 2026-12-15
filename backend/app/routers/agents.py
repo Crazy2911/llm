@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -151,14 +151,17 @@ async def kathapulse_session(body: StorySessionRequest):
 @router.post("/kathapulse/story-audio")
 async def kathapulse_story_audio(
     request: Request,
+    background_tasks: BackgroundTasks,
     audio: UploadFile = File(...),
     title: str = Form(default=""),
     transcript: str = Form(default=""),
     language: str = Form(default="en-IN"),
     duration_sec: Optional[float] = Form(default=None),
     word_timestamps_json: Optional[str] = Form(default=None),
+    async_render: bool = Form(default=False),
 ):
     import json
+    from app.routers.system import register_cinema_job, run_cinema_stitch_task
 
     raw_bytes = await audio.read()
     if not raw_bytes:
@@ -182,7 +185,18 @@ async def kathapulse_story_audio(
         language=language,
         duration_sec=duration_sec,
         words=parsed_words,
+        defer_movie_stitch=async_render,
     )
+    panel_pngs = res.pop("_panel_pngs_internal", None)
+    if async_render:
+        book = next((b for b in app_state.storybooks if b.story_session_id == res.get("story_id")), None)
+        if book is not None:
+            job_id = register_cinema_job(book.id, mode="hybrid", duration="5s")
+            background_tasks.add_task(run_cinema_stitch_task, job_id, book, "hybrid", "5s", panel_pngs)
+            res["movie_job_id"] = job_id
+            res["movie_status"] = "queued"
+            res["movie_status_url"] = f"/api/cinema/status/{job_id}"
+
     prof = resolve_request_profile(request)
     if is_non_demo_session(prof) and prof is not None:
         iso = get_isolated_state(prof)
@@ -264,16 +278,17 @@ async def discharge_audit(
         pdf_bytes = sample_pdf.read_bytes()
         filename = sample_pdf.name
 
+    prof = resolve_request_profile(request)
     img_bytes = await pill_image.read() if pill_image is not None else None
     res = await discharge_shield_agent.audit_discharge(
-        pdf_bytes=pdf_bytes, filename=filename, image_bytes=img_bytes
+        pdf_bytes=pdf_bytes, filename=filename, image_bytes=img_bytes, user_profile=prof
     )
-    prof = resolve_request_profile(request)
+    dumped = app_state.last_discharge_audit if isinstance(app_state.last_discharge_audit, dict) else res.model_dump()
     if is_non_demo_session(prof) and prof is not None:
         iso = get_isolated_state(prof)
-        iso["last_discharge_audit"] = res.model_dump()
+        iso["last_discharge_audit"] = dumped
         save_isolated_state(prof["user_id"], iso)
-    return res.model_dump()
+    return dumped
 
 
 # ---------------------------------------------------------------------------
@@ -303,11 +318,12 @@ async def kavach_analyze(
         language=language,
     )
     prof = resolve_request_profile(request)
+    dumped = app_state.last_scam_result if isinstance(app_state.last_scam_result, dict) else res.model_dump()
     if is_non_demo_session(prof) and prof is not None:
         iso = get_isolated_state(prof)
-        iso["last_scam_result"] = res.model_dump()
+        iso["last_scam_result"] = dumped
         save_isolated_state(prof["user_id"], iso)
-    return res.model_dump()
+    return dumped
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +378,19 @@ async def sarkari_schemes(
         test_state=state,
         test_role=role,
     )
-    return {"schemes": schemes}
+    from rag.engine import rag_engine
+
+    scheme_q = (
+        q
+        or f"Indian central and {state or 'Andhra Pradesh'} welfare schemes eligibility for age {age or 70} {role or 'elder'}"
+    )
+    rag_g = await rag_engine.query(
+        scheme_q,
+        family_id=str(prof["user_id"]) if (non_demo and prof is not None) else "demo_kanuru_family",
+        state=state,
+        corpus_types=["welfare_scheme"],
+    )
+    return {"schemes": schemes, "rag_grounding": rag_g.model_dump()}
 
 
 @router.post("/schemes/refresh-live")
@@ -496,3 +524,171 @@ async def kitchen_scan_fridge(request: Request, image: Optional[UploadFile] = Fi
         family_members=(prof or {}).get("members"),
         is_demo=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# Unified Smart Document & Fridge Dropzone Auto-Router (Health & Safety Tab)
+# ---------------------------------------------------------------------------
+@router.post("/smart/analyze")
+async def smart_dropzone_analyze(
+    request: Request,
+    file: UploadFile = File(...),
+    hint: str = Form(default="auto"),
+):
+    """
+    Auto-routes ANY uploaded PDF or photo to:
+      - `dischargeshield` (prescriptions / discharge summaries / pill strips)
+      - `billaudit` (hospital bills / invoices)
+      - `fridge` (fridge / kitchen / pantry photos for Indian Culinary Dual-Diet Meal Planner)
+    """
+    from services.gemini_service import gemini_service
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file upload")
+
+    filename = file.filename or "upload.bin"
+    low_fn = filename.lower()
+    ctype = (file.content_type or "").lower()
+    is_pdf = low_fn.endswith(".pdf") or "pdf" in ctype
+    mime = "application/pdf" if is_pdf else ("image/png" if low_fn.endswith(".png") else "image/jpeg")
+
+    prof = resolve_request_profile(request)
+    non_demo = is_non_demo_session(prof) and prof is not None
+
+    category = hint.strip().lower()
+    reason = f"Selected mode: {category}"
+    if category not in ("prescription", "bill", "fridge"):
+        # 1. Try Gemini `gemini-4-hydrogen` auto-classification
+        gem_route = await gemini_service.route_smart_upload(raw, mime_type=mime, filename=filename)
+        if gem_route and gem_route.get("category") in ("prescription", "bill", "fridge"):
+            category = gem_route["category"]
+            reason = str(gem_route.get("reason") or "Classified by Gemini 4 Hydrogen")
+        else:
+            # 2. Deterministic offline heuristic routing
+            if any(k in low_fn for k in ("bill", "invoice", "receipt", "charges")):
+                category = "bill"
+                reason = "Detected hospital bill / invoice keywords"
+            elif any(k in low_fn for k in ("fridge", "kitchen", "meal", "food", "pantry", "veggie", "sabzi")):
+                category = "fridge"
+                reason = "Detected fridge / food photo"
+            elif is_pdf:
+                from app.providers.factory import providers
+                txt_preview = (await providers.ocr.extract_text(raw, filename)).lower()
+                if any(k in txt_preview for k in ("invoice", "grand total", "room rent", "miscellaneous admin", "consumables", "hospital bill")):
+                    category = "bill"
+                    reason = "Detected itemized hospital billing charges in PDF"
+                else:
+                    category = "prescription"
+                    reason = "Detected medications / clinical discharge text in PDF"
+            else:
+                category = "fridge" if not any(k in low_fn for k in ("rx", "pill", "med", "strip", "prescription", "discharge")) else "prescription"
+                reason = "Routed image based on visual/filename context"
+
+    if category == "bill":
+        res = await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=raw, filename=filename)
+        if non_demo and prof is not None:
+            iso = get_isolated_state(prof)
+            iso["last_bill_audit"] = res
+            save_isolated_state(prof["user_id"], iso)
+        return {"routed_to": "billaudit", "classification_reason": reason, "result": res}
+
+    if category == "fridge":
+        if non_demo and prof is not None:
+            iso = get_isolated_state(prof)
+            res = await careops_agent.generate_dual_meal_plan(
+                fridge_image_bytes=raw,
+                family_members=prof.get("members", []),
+                is_demo=False,
+                isolated_state=iso,
+                user_id=prof["user_id"],
+            )
+        else:
+            res = await careops_agent.generate_dual_meal_plan(
+                fridge_image_bytes=raw,
+                family_members=(prof or {}).get("members"),
+                is_demo=True,
+            )
+        return {"routed_to": "fridge", "classification_reason": reason, "result": res}
+
+    # Default: prescription / discharge / pill strip
+    res = await discharge_shield_agent.audit_discharge(
+        pdf_bytes=raw,
+        filename=filename,
+        image_bytes=raw if not is_pdf else None,
+        user_profile=prof,
+    )
+    dumped = app_state.last_discharge_audit if isinstance(app_state.last_discharge_audit, dict) else res.model_dump()
+    if non_demo and prof is not None:
+        iso = get_isolated_state(prof)
+        iso["last_discharge_audit"] = dumped
+        save_isolated_state(prof["user_id"], iso)
+    return {"routed_to": "dischargeshield", "classification_reason": reason, "result": dumped}
+
+
+# ---------------------------------------------------------------------------
+# Unified Family GraphRAG Assistant (Today Tab)
+# ---------------------------------------------------------------------------
+class GraphAskRequest(BaseModel):
+    question: str
+
+
+@router.post("/graph/ask")
+async def family_graphrag_ask(body: GraphAskRequest, request: Request):
+    """
+    Citation-First Family GraphRAG Assistant (Today Tab):
+      Flows through Qdrant + BM25 + RRF + FlashRank + Agentic Rewrite + Hallucination Refusal Gate,
+      returning the mandatory GroundedRAGResponse envelope (`answer_sentences`, `sources`, `pipeline_trace`)
+      with strict multi-tenant `family_id` isolation (zero Sharma/Savitri/Aarav leakage when is_demo == False).
+    """
+    from rag.engine import rag_engine
+    from rag.ingestion import ingest_document_zero_pii
+
+    q = (body.question or "").strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    prof = resolve_request_profile(request)
+    non_demo = is_non_demo_session(prof) and prof is not None
+    fam_id = str(prof["user_id"]) if (non_demo and prof is not None) else "demo_kanuru_family"
+
+    context_lines: list[str] = []
+    if non_demo and prof is not None:
+        iso = get_isolated_state(prof)
+        for m in prof.get("members") or []:
+            context_lines.append(
+                f"Member {m.get('name')} ({m.get('role')}, age {m.get('age')}, {m.get('city', '')} {m.get('state', '')}): "
+                f"allergens={m.get('allergens', [])}, conditions={m.get('conditions', [])}, medications={m.get('medications', [])}"
+            )
+        for c in prof.get("caregivers") or []:
+            context_lines.append(f"Caregiver {c.get('name')} ({c.get('role')}, {c.get('phone', '')})")
+        if iso.get("last_discharge_audit"):
+            context_lines.append(f"Latest Prescription Audit: {iso['last_discharge_audit'].get('summary', '')}")
+        if context_lines:
+            # Index this family's profile card strictly under their isolated family_id (never visible to other tenants)
+            await ingest_document_zero_pii(
+                raw_text="\n".join(context_lines),
+                filename=f"{prof.get('family_name', 'Family')} Care Profile",
+                family_id=fam_id,
+                corpus_type="family_profile",
+            )
+
+    rag_res = await rag_engine.query(
+        q,
+        family_id=fam_id,
+        include_public=True,
+        extra_context_facts=context_lines or None,
+    )
+    dumped = rag_res.model_dump()
+    return {
+        "question": q,
+        "answer": rag_res.answer_text,
+        "model_used": rag_res.model_used,
+        "rag_engine": "Qdrant + BM25 + RRF + FlashRank",
+        "guardrail_passed": True,
+        "citations": [
+            {"label": f"[Source {s.id}] {s.doc_name} (p.{s.page})", "type": s.corpus_type, "score": s.rerank_score}
+            for s in rag_res.sources
+        ],
+        **dumped,
+    }

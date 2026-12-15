@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, FileSearch, Globe, Landmark, Search, Upload } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, FileSearch, Globe, Landmark, Search, Upload } from "lucide-react";
 import { apiGet, apiPost, apiPostForm } from "@/lib/api";
 import { INDIAN_STATES } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
+import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 
 export function SarkariPanel() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
   const [schemes, setSchemes] = useState<any[]>([]);
+  const [schemeRag, setSchemeRag] = useState<any>(null);
   const [billAudit, setBillAudit] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [liveRefreshNote, setLiveRefreshNote] = useState("");
@@ -17,8 +19,11 @@ export function SarkariPanel() {
   const [testRole, setTestRole] = useState<string>("elder");
 
   useEffect(() => {
-    apiGet<{ schemes: any[] }>("/api/sarkari/schemes")
-      .then((res) => setSchemes(res.schemes || []))
+    apiGet<{ schemes: any[]; rag_grounding?: any }>("/api/sarkari/schemes")
+      .then((res) => {
+        setSchemes(res.schemes || []);
+        if (res.rag_grounding) setSchemeRag(res.rag_grounding);
+      })
       .catch(() => {});
     apiGet<{ bill_audit: any }>("/api/sarkari/bill-latest")
       .then((res) => {
@@ -310,6 +315,45 @@ export function SarkariPanel() {
                 <strong className="text-amber-300">{ex.clause}:</strong> {ex.plain_english}
               </div>
             ))}
+
+            {billAudit.dispute_letter && (
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([billAudit.dispute_letter], { type: "text/plain;charset=utf-8" });
+                  const u = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = u;
+                  a.download = "kutumbos_cited_hospital_dispute_letter.txt";
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(u);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Cited Hospital Dispute Letter
+              </button>
+            )}
+
+            {billAudit.rag_grounding && (
+              <GroundedAnswer
+                data={billAudit.rag_grounding}
+                dark
+                title="Cited CGHS / PM-JAY Rate Caps & IRDAI List II Circulars"
+              />
+            )}
+          </div>
+        )}
+
+        {schemeRag && (
+          <div className="mt-4">
+            <GroundedAnswer
+              data={schemeRag}
+              dark
+              title="Cited Government Welfare Scheme Circulars"
+            />
           </div>
         )}
       </div>

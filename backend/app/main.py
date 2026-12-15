@@ -8,13 +8,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.events import event_bus
 from app.graph.seed import seed_initial_state
-from app.routers import agents, auth, dominoes, events, family, graph, media, system, voice
+from app.routers import agents, auth, dominoes, events, family, graph, media, rag, system, voice
+from rag.engine import rag_engine
 from app.schemas import Severity
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await seed_initial_state()
+    await rag_engine.ensure_bootstrapped()
     await event_bus.publish(
         agent_name="KutumbOS Kernel",
         tool_used="AWS Strands + NetworkX + LangGraph Runtime",
@@ -59,6 +61,7 @@ app.include_router(agents.router)
 app.include_router(media.router)
 app.include_router(system.router)
 app.include_router(voice.router)
+app.include_router(rag.router)
 
 
 @app.get("/.well-known/agent.json", tags=["a2a"])

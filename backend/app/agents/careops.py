@@ -56,6 +56,7 @@ class CareOpsKitchenAgent(BaseAgent):
         backup_contact_name: Optional[str] = None,
     ) -> dict[str, Any]:
         from app.session_store import save_isolated_state
+        from services.supabase_service import supabase_service
 
         now_str = datetime.now().strftime("%I:%M %p")
         backup_label = backup_contact_name or ("Ramesh Uncle" if is_demo else "your backup caregiver")
@@ -75,8 +76,10 @@ class CareOpsKitchenAgent(BaseAgent):
             if not is_demo and isolated_state is not None and user_id:
                 isolated_state.setdefault("caregiver_feed", []).insert(0, entry)
                 save_isolated_state(user_id, isolated_state)
+                await supabase_service.append_care_log(user_id, {"caregiver_name": actor, "task_type": "delay_handoff", "status": "NEIGHBOR_HANDOFF_SENT", "detail": entry["message"]})
                 return entry
             app_state.caregiver_feed.insert(0, entry)
+            await supabase_service.append_care_log("demo_kanuru_family", {"caregiver_name": actor, "task_type": "delay_handoff", "status": "NEIGHBOR_HANDOFF_SENT", "detail": entry["message"]})
             await self.emit(
                 tool_used="CareOps Autonomous Escalation Router",
                 detail=f"{actor} delayed {delay_minutes}m -> auto-drafted backup handoff to {backup_label} (AMBER).",
@@ -107,8 +110,10 @@ class CareOpsKitchenAgent(BaseAgent):
         if not is_demo and isolated_state is not None and user_id:
             isolated_state.setdefault("caregiver_feed", []).insert(0, entry)
             save_isolated_state(user_id, isolated_state)
+            await supabase_service.append_care_log(user_id, {"caregiver_name": actor, "task_type": "checkin", "status": "VERIFIED", "detail": message})
             return entry
         app_state.caregiver_feed.insert(0, entry)
+        await supabase_service.append_care_log("demo_kanuru_family", {"caregiver_name": actor, "task_type": "checkin", "status": "VERIFIED", "detail": message})
         await self.emit(
             tool_used="CareOps Check-In Verifier",
             detail=f"Verified check-in from {actor}: {message[:90]}",
@@ -129,87 +134,43 @@ class CareOpsKitchenAgent(BaseAgent):
         user_id: Optional[str] = None,
     ) -> dict[str, Any]:
         from app.session_store import save_isolated_state
+        from services.gemini_service import gemini_service
+        from services.groq_service import groq_service
 
         detected = list(ingredients or [])
+        gemini_fridge_plan: Optional[dict[str, Any]] = None
 
         if fridge_image_bytes:
-            from app.config import settings as _cfg
-
-            rek_items: list[str] = []
-            if _cfg.use_aws:
-                try:
-                    from app.providers.aws.rekognition import rekognition_provider
-
-                    rek = await rekognition_provider.analyze_fridge_or_pills(fridge_image_bytes)
-                    # Filter out generic container/room words so food chips stay crisp
-                    skip_generic = {"food", "produce", "plant", "dish", "meal", "tableware", "bowl", "plate", "container", "kitchen", "refrigerator", "appliance", "furniture", "plastic", "jar"}
-                    rek_labels = [
-                        l["name"] for l in rek.get("labels", [])
-                        if l["confidence"] >= 70 and l["name"].lower() not in skip_generic
-                    ]
-                    rek_text_lines = [t.strip() for t in rek.get("detected_text_lines", []) if len(t.strip()) >= 3]
-                    rek_items = list(dict.fromkeys(rek_text_lines + rek_labels))[:12]
-                    if rek_items:
-                        detected.extend(rek_items)
-                    await self.emit(
-                        tool_used="AWS Rekognition (detect_labels + detect_text)",
-                        detail=f"Detected {len(rek_items)} food labels/jar text lines from fridge photo ({', '.join(rek_items[:5])}).",
-                        severity=Severity.INFO,
-                        node_ids=["grandparent_savitri", "child_aarav"],
-                        domino_id=domino_id,
-                    )
-                except Exception:
-                    pass
-
-            async def _aws_vis() -> str:
-                if providers.aws_llm:
-                    return await providers.aws_llm.analyze_image(
-                        fridge_image_bytes,
-                        (
-                            "Inspect this fridge/kitchen photo carefully, including any handwritten or printed jar/container labels "
-                            "(English, Hindi, or Telugu like 'Peanut Chutney' / 'పల్లీ పచ్చడి'). "
-                            'Return ONLY strict JSON: {"detected_ingredients": ["item1", "item2", ...]}. '
-                            "List ONLY items actually visible in the photo — do NOT guess un-photographed items."
-                        ),
-                        context={"kind": "fridge"},
-                    )
-                raise RuntimeError("AWS Bedrock Vision not configured")
-
-            async def _local_vis() -> str:
-                return await providers.llm.analyze_image(
+            # Primary: Direct Google Gemini `gemini-4-hydrogen` Indian Culinary Fridge Vision
+            gem_res = await gemini_service.analyze_fridge_indian_cuisine(
+                image_bytes=fridge_image_bytes,
+                mime_type="image/jpeg",
+                family_members=family_members,
+            )
+            if gem_res and gem_res.get("detected_ingredients"):
+                detected = [str(x).strip() for x in gem_res["detected_ingredients"] if str(x).strip()]
+                gemini_fridge_plan = gem_res
+                vis_tool = "Google Gemini (gemini-4-hydrogen) Indian Culinary Vision"
+            else:
+                vis_raw = await providers.llm.analyze_image(
                     fridge_image_bytes, "Detect fridge ingredients", context={"kind": "fridge"}
                 )
-
-            vis_raw, vis_tool = await with_fallback(
-                _aws_vis,
-                _local_vis,
-                agent_name=self.name,
-                primary_tool="AWS Bedrock Nova Pro Vision",
-                fallback_tool="Local Fridge-Vision Fallback",
-                domino_id=domino_id,
-            )
-            try:
-                import re as _re
-                m_json = _re.search(r"\{.*\}", vis_raw, _re.S)
-                parsed = json.loads(m_json.group(0) if m_json else vis_raw)
-                vis_items = [str(x).strip() for x in parsed.get("detected_ingredients", []) if str(x).strip()]
-                if vis_items:
-                    # Merge Bedrock Vision items + Rekognition text labels cleanly without duplicates
-                    merged_items: list[str] = list(vis_items)
-                    low_seen = {x.lower() for x in merged_items}
-                    for ri in rek_items:
-                        if ri.lower() not in low_seen:
-                            merged_items.append(ri)
-                            low_seen.add(ri.lower())
-                    detected = merged_items
-            except Exception:
-                if not detected:
-                    detected = ["Spinach", "Moong Dal", "Paneer", "Oats", "Curd", "Bananas"]
+                vis_tool = "Local Indian Fridge-Vision Fallback"
+                try:
+                    import re as _re
+                    m_json = _re.search(r"\{.*\}", vis_raw, _re.S)
+                    parsed = json.loads(m_json.group(0) if m_json else vis_raw)
+                    vis_items = [str(x).strip() for x in parsed.get("detected_ingredients", []) if str(x).strip()]
+                    if vis_items:
+                        detected = vis_items
+                except Exception:
+                    if not detected:
+                        detected = ["Paneer", "Curd (Dahi)", "Fresh Coriander", "Yellow Moong Dal", "Spinach", "Chapati"]
             await self.emit(
                 tool_used=vis_tool,
-                detail=f"Scanned fridge photo -> identified {len(detected)} ingredients ({', '.join(detected[:6])}).",
+                detail=f"Scanned fridge photo -> identified {len(detected)} Indian ingredients ({', '.join(detected[:6])}).",
                 severity=Severity.INFO,
-                node_ids=["grandparent_savitri", "child_aarav"],
+                node_ids=["grandparent_savitri", "child_aarav"] if is_demo else [],
                 domino_id=domino_id,
             )
 
@@ -293,28 +254,41 @@ class CareOpsKitchenAgent(BaseAgent):
             '"child_adaptation":{"target":"...","modifications":["..."],"allergen_check":"..."}}'
         )
 
-        async def _aws_meal() -> str:
-            if providers.aws_llm:
-                return await providers.aws_llm.generate_text(prompt, context=ctx)
-            raise RuntimeError("AWS Bedrock not configured")
-
-        async def _local_meal() -> str:
-            return await providers.llm.generate_text(prompt, context=ctx)
-
-        meal_raw, meal_tool = await with_fallback(
-            _aws_meal,
-            _local_meal,
-            agent_name=self.name,
-            primary_tool="AWS Bedrock Nova Pro",
-            fallback_tool="Local Dual-Diet Engine",
-            domino_id=domino_id,
-        )
-        try:
-            import re as _re
-            m_json = _re.search(r"\{.*\}", meal_raw, _re.S)
-            plan = json.loads(m_json.group(0) if m_json else meal_raw)
-        except Exception:
-            plan = json.loads(await providers.llm.generate_text(prompt, context=ctx))
+        if gemini_fridge_plan and gemini_fridge_plan.get("shared_base_meal"):
+            plan = {
+                "shared_base_meal": gemini_fridge_plan["shared_base_meal"],
+                "grandma_adaptation": gemini_fridge_plan.get("elder_adaptation") or {
+                    "target": elder_target,
+                    "modifications": ["Low-GI, minimal oil, zero added table salt."],
+                    "avoided": ["Added salt", "Refined sugar"],
+                },
+                "child_adaptation": gemini_fridge_plan.get("child_adaptation") or {
+                    "target": child_target,
+                    "modifications": ["Warm kid-friendly portion prepared strictly allergen-safe."],
+                    "allergen_check": "",
+                },
+            }
+            meal_tool = "Google Gemini (gemini-4-hydrogen) Dual-Diet Chef"
+        else:
+            gem_meal = await gemini_service.analyze_multimodal_json(
+                prompt=prompt,
+                system_instruction="You are KutumbOS Indian Family Nutrition & Allergen Safety Chef. Return strict JSON.",
+                temperature=0.2,
+            )
+            if gem_meal and gem_meal.get("shared_base_meal"):
+                plan = gem_meal
+                meal_tool = "Google Gemini (gemini-4-hydrogen) Dual-Diet Chef"
+            else:
+                groq_meal = await groq_service.chat_json(
+                    prompt=prompt,
+                    system_instruction="You are KutumbOS Indian Family Nutrition Chef. Return strict JSON.",
+                )
+                if groq_meal and groq_meal.get("shared_base_meal"):
+                    plan = groq_meal
+                    meal_tool = "Groq (llama-3.3-70b-versatile) Dual-Diet Chef"
+                else:
+                    plan = json.loads(await providers.llm.generate_text(prompt, context=ctx))
+                    meal_tool = "Local Dual-Diet Engine"
 
         plan["detected_ingredients"] = detected
         plan["safe_ingredients"] = safe_ingredients
@@ -332,13 +306,28 @@ class CareOpsKitchenAgent(BaseAgent):
                     else "No restricted allergens configured"
                 )
 
+        # Ground meal plan in official ICMR-NIN Dietary Guidelines for Indians via Hybrid Qdrant RAG
+        from rag.engine import rag_engine
+
+        nut_q = (
+            f"ICMR-NIN dietary guidelines for {', '.join(all_conditions[:3]) or 'diabetes hypertension'} "
+            f"and child allergen safety {', '.join(a for _, a in all_allergen_rules[:3]) or 'peanut allergy'} "
+            f"with {', '.join(safe_ingredients[:5])}"
+        )
+        nut_rag = await rag_engine.query(
+            nut_q,
+            family_id=user_id if (not is_demo and user_id) else "demo_kanuru_family",
+            corpus_types=["nutrition_guideline"],
+        )
+        plan["rag_grounding"] = nut_rag.model_dump()
+
         if not is_demo and isolated_state is not None and user_id:
             isolated_state["last_kitchen_plan"] = plan
             save_isolated_state(user_id, isolated_state)
         else:
             await self.emit(
                 tool_used=meal_tool,
-                detail=f"Generated dual-generation meal '{plan.get('shared_base_meal')}' honoring saved dietary rules & allergen shields.",
+                detail=f"Generated dual-generation meal '{plan.get('shared_base_meal')}' grounded in ICMR-NIN guidelines.",
                 severity=Severity.GREEN,
                 node_ids=["grandparent_savitri", "child_aarav", "cond_peanut_allergy", "cond_t2dm"],
                 domino_id=domino_id,

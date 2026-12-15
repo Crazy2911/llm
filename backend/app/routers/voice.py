@@ -129,22 +129,22 @@ def _match_story_for_aarav(text: str) -> Optional[dict[str, Any]]:
 
 
 async def _maybe_polly_tts(text: str, language: str) -> Optional[str]:
-    async def _aws_tts() -> Optional[str]:
-        if providers.aws_tts:
-            return await providers.aws_tts.synthesize(text, language=language, filename_prefix="voice_cmd")
-        raise RuntimeError("AWS Polly not configured")
+    """
+    Zero-cost neural speech synthesis via Edge-TTS:
+      - te-IN -> te-IN-ShrutiNeural
+      - hi-IN -> hi-IN-SwaraNeural
+      - en-IN -> en-IN-NeerjaNeural
+    Falls back cleanly to browser Web Speech if offline.
+    """
+    import uuid
+    from services.supabase_service import supabase_service
+    from services.tts_service import edge_tts_service
 
-    async def _local_tts() -> Optional[str]:
-        return None
-
-    audio_url, _ = await with_fallback(
-        _aws_tts,
-        _local_tts,
-        agent_name="VoiceRouter",
-        primary_tool="AWS Polly",
-        fallback_tool="Browser WebSpeech",
-    )
-    return audio_url
+    mp3_bytes = await edge_tts_service.synthesize_mp3(text, language=language)
+    if mp3_bytes:
+        key = f"tts/voice_cmd_{uuid.uuid4().hex[:8]}.mp3"
+        return await supabase_service.upload_media(key, mp3_bytes, "audio/mpeg")
+    return None
 
 
 @router.post("/route-intent")
@@ -362,9 +362,19 @@ async def route_voice_audio(
     raw = await audio.read()
     final_tx = (transcript or "").strip()
     if not final_tx and raw:
-        w_tx = await transcribe_audio_whisper(raw, filename=audio.filename or "voice_cmd.webm")
-        if w_tx:
-            final_tx = w_tx
+        from services.groq_service import groq_service
+
+        groq_tx = await groq_service.transcribe_audio(
+            raw,
+            filename=audio.filename or "voice_cmd.webm",
+            language=None if not language else language,
+        )
+        if groq_tx and groq_tx.get("transcript"):
+            final_tx = groq_tx["transcript"]
+        else:
+            w_tx = await transcribe_audio_whisper(raw, filename=audio.filename or "voice_cmd.webm")
+            if w_tx:
+                final_tx = w_tx
     res = await route_voice_intent(
         VoiceIntentRequest(
             persona=persona,
@@ -375,3 +385,35 @@ async def route_voice_audio(
     )
     res["resolved_transcript"] = final_tx
     return res
+
+
+class CrossLingualVoiceRAGRequest(BaseModel):
+    question: str
+    language: Literal["en-IN", "hi-IN", "te-IN"] = "te-IN"
+
+
+@router.post("/rag-ask")
+async def cross_lingual_voice_rag_ask(body: CrossLingualVoiceRAGRequest):
+    """
+    Cross-Lingual Elder Voice RAG (/amma/):
+      Speak Telugu/Hindi -> Rewrite to English -> Hybrid Qdrant Search over English Prescriptions/Schemes/Advisories ->
+      Answer in natural spoken Telugu/Hindi via Edge-TTS (te-IN-ShrutiNeural / hi-IN-SwaraNeural / en-IN-NeerjaNeural) +
+      Return exact English source snippet card as proof!
+    """
+    from rag.engine import rag_engine
+
+    rag_res = await rag_engine.query(
+        body.question.strip(),
+        family_id="demo_kanuru_family",
+        answer_language=body.language,
+    )
+    spoken_text = rag_res.answer_text
+    audio_url = await _maybe_polly_tts(spoken_text, body.language)
+    return {
+        "question": body.question,
+        "language": body.language,
+        "rewritten_english_query": rag_res.rewritten_english_query,
+        "spoken_response": spoken_text,
+        "audio_url": audio_url,
+        "rag_grounding": rag_res.model_dump(),
+    }

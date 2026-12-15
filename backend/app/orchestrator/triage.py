@@ -8,8 +8,9 @@ from app.config import settings
 from app.events import event_bus
 from app.graph.seed import app_state
 from app.providers.factory import providers
-from app.providers.fallback import with_fallback
 from app.schemas import AlertItem, Severity, TriageLevel
+from services.resend_service import resend_service
+from services.supabase_service import supabase_service
 
 
 def recompute_triage(
@@ -123,56 +124,22 @@ async def register_alert(
         }
     )
 
-    # Persist to store provider (DynamoDB when USE_AWS=true, JSON locally)
-    async def _aws_put() -> None:
-        if providers.aws_store:
-            await providers.aws_store.put_record("alerts", alert.id, alert.model_dump())
-        else:
-            raise RuntimeError("AWS DynamoDB not configured")
-
-    async def _local_put() -> None:
-        await providers.store.put_record("alerts", alert.id, alert.model_dump())
-
-    await with_fallback(
-        _aws_put,
-        _local_put,
-        agent_name="TriageEngine",
-        primary_tool="AWS DynamoDB",
-        fallback_tool="Local JSON-Store",
-        domino_id=domino_id,
-    )
+    # Persist to Supabase Postgres `alerts` table (automatic in-memory + local fallback when unconfigured)
+    await supabase_service.append_alert("demo_kanuru_family", alert.model_dump())
+    await providers.store.put_record("alerts", alert.id, alert.model_dump())
 
     if severity == TriageLevel.RED and dispatch_sns:
-        recipients = [settings.alert_engineer_email, settings.alert_engineer_phone, settings.alert_neighbor_phone]
-
-        async def _aws_sns() -> dict[str, Any]:
-            if providers.aws_notify:
-                return await providers.aws_notify.send_red_alert(
-                    subject=f"[KutumbOS RED ALERT] {title}",
-                    message=f"{detail}\nAction: {action_url or 'Open KutumbOS Mission Control'}",
-                    recipients=recipients,
-                )
-            raise RuntimeError("AWS SNS not configured")
-
-        async def _local_sns() -> dict[str, Any]:
-            return await providers.notify.send_red_alert(
-                subject=f"[KutumbOS RED ALERT] {title}",
-                message=detail,
-                recipients=recipients,
-            )
-
-        res, tool_used = await with_fallback(
-            _aws_sns,
-            _local_sns,
-            agent_name="TriageEngine",
-            primary_tool="AWS SNS",
-            fallback_tool="Local Alert-Dispatch",
-            domino_id=domino_id,
+        recipients = [settings.alert_engineer_email]
+        res = await resend_service.send_red_alert(
+            subject=f"[KutumbOS RED ALERT] {title}",
+            message=f"{detail}\nAction: {action_url or 'Open KutumbOS Family Hub'}",
+            recipients=recipients,
         )
+        tool_used = res.get("provider", "Resend Email")
         await event_bus.publish(
             agent_name="TriageEngine",
             tool_used=tool_used,
-            detail=f"RED ALERT dispatched to Rahul & Ramesh Uncle: {title}",
+            detail=f"RED ALERT dispatched ({', '.join(res.get('channels', []))}): {title}",
             severity=Severity.RED,
             status="alert",
             node_ids=[alert.id, "caregiver_rahul", "caregiver_ramesh"],

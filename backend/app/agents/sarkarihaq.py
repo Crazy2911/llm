@@ -295,44 +295,25 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         page_title = "Ayushman Bharat PM-JAY Senior 70+ Live Bulletin"
         web_source = "httpx + BeautifulSoup4"
 
-        # 1. Amazon Bedrock Built-in Web Search grounding when USE_AWS=true
-        if settings.use_aws:
-            try:
-                import asyncio
-                from app.providers.aws.session import get_boto_session, track_aws_cost
+        # 1. Google Search Grounding on Gemini `gemini-4-hydrogen` (Live 2026 Indian central + state scheme verification)
+        from services.gemini_service import gemini_service
 
-                def _bedrock_web_search() -> str:
-                    br = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
-                    resp = br.converse(
-                        modelId=settings.effective_nova_pro_model_id,
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "text": (
-                                            f"Summarize official Indian government eligibility and benefits from {url} "
-                                            f"for a 72-year-old senior citizen (Ayushman Bharat PM-JAY 70+) in concise bullet points."
-                                        )
-                                    }
-                                ],
-                            }
-                        ],
-                        toolConfig={"tools": [{"systemTool": {"name": "web_search"}}]},
-                        inferenceConfig={"maxTokens": 600, "temperature": 0.2},
-                    )
-                    track_aws_cost(0.003)
-                    blocks = resp.get("output", {}).get("message", {}).get("content", [])
-                    return "".join(b.get("text", "") for b in blocks if "text" in b)
-
-                ws_text = await asyncio.to_thread(_bedrock_web_search)
-                if ws_text and len(ws_text) > 60:
-                    extracted_md = f"# {page_title} (Bedrock Web Search)\n\n{ws_text}"
-                    live_fetched = True
-                    web_source = "Bedrock Built-in Web Search"
-            except Exception:
-                # Automatically fall through to live httpx public portal fetch + Titan/Vector GraphRAG
-                web_source = "httpx Live Portal (Bedrock Web Search Fallback)"
+        if gemini_service.is_configured:
+            gs_res = await gemini_service.verify_schemes_with_search(
+                age=72,
+                state="Andhra Pradesh / National",
+                role="elder",
+                existing_scheme_names=["Ayushman Bharat PM-JAY 70+", "NTR Bharosa Pension"],
+            )
+            if gs_res and gs_res.get("text") and len(gs_res["text"]) > 60:
+                src_lines = "\n".join(
+                    f"- Source: {s['title']} ({s['url']})" for s in (gs_res.get("sources") or []) if s.get("url")
+                )
+                extracted_md = f"# {page_title} (Gemini Google Search Grounded)\n\n{gs_res['text']}" + (
+                    f"\n\n{src_lines}" if src_lines else ""
+                )
+                live_fetched = True
+                web_source = "Google Gemini (gemini-4-hydrogen) + Google Search Grounding"
 
         if not extracted_md:
             try:
@@ -429,23 +410,21 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         filename: str = "hospital_bill_sample.pdf",
         domino_id: Optional[str] = None,
     ) -> dict[str, Any]:
-        async def _aws_ocr() -> str:
-            if providers.aws_ocr:
-                return await providers.aws_ocr.extract_text(pdf_bytes, filename)
-            raise RuntimeError("AWS Document OCR not configured")
+        from services.gemini_service import gemini_service
 
-        async def _local_ocr() -> str:
-            return await providers.ocr.extract_text(pdf_bytes, filename)
+        raw_text = await providers.ocr.extract_text(pdf_bytes, filename)
+        ocr_tool = "Local pdfplumber"
+        is_img = filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+        mime = "image/png" if filename.lower().endswith(".png") else ("image/jpeg" if is_img else "application/pdf")
 
-        primary_bill_ocr = "AWS Textract" if settings.use_textract_api else "AWS Rekognition + Bedrock Nova Pro + pdfplumber"
-        raw_text, ocr_tool = await with_fallback(
-            _aws_ocr,
-            _local_ocr,
-            agent_name=self.name,
-            primary_tool=primary_bill_ocr,
-            fallback_tool="Local pdfplumber",
-            domino_id=domino_id,
+        # Direct Google Gemini `gemini-4-hydrogen` structured bill extraction
+        gem_bill = await gemini_service.analyze_medical_document(
+            file_bytes=pdf_bytes,
+            mime_type=mime,
+            doc_hint="bill",
         )
+        if gem_bill:
+            ocr_tool = "Google Gemini (gemini-4-hydrogen) Bill Vision + pdfplumber"
 
         # MaskVault redacts patient identity before auditing
         redaction = await maskvault_agent.redact(raw_text, domino_id=domino_id)
@@ -500,37 +479,24 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                         }
                     )
 
-        # Unseen hospital bill format fallback: parse tables via live Bedrock Nova Pro when USE_AWS=true
-        if not line_items and settings.use_aws and providers.aws_llm:
-            try:
-                llm_json = await providers.aws_llm.generate_text(
-                    prompt=(
-                        f"Extract itemized hospital bill charges from this redacted bill text (default date {extracted_bill_date}). "
-                        "Return ONLY a JSON array of objects with keys: "
-                        '[{"date":"YYYY-MM-DD","description":"...","qty":1,"unit_price":1000,"total":1000}].\n\n'
-                        f"{redaction.redacted_text[:5000]}"
-                    ),
-                    context={"agent_name": self.name, "tier": "deep", "domino_id": domino_id},
-                )
-                arr_m = re.search(r"\[.*\]", llm_json, re.S)
-                if arr_m:
-                    for row in json.loads(arr_m.group(0)):
-                        if isinstance(row, dict) and row.get("description"):
-                            qty = max(1, int(float(row.get("qty", 1) or 1)))
-                            total = int(float(row.get("total", 0) or 0))
-                            unit = int(float(row.get("unit_price", total // qty if qty else total) or 0))
-                            if total > 0:
-                                line_items.append(
-                                    {
-                                        "date": str(row.get("date") or extracted_bill_date)[:10],
-                                        "description": str(row["description"]).strip(),
-                                        "qty": qty,
-                                        "unit_price": unit,
-                                        "total": total,
-                                    }
-                                )
-            except Exception:
-                pass
+        # Unseen hospital bill format fallback: pull Gemini `gemini-4-hydrogen` structured bill_items[]
+        if not line_items and gem_bill and gem_bill.get("bill_items"):
+            bill_dt = str(gem_bill.get("bill_date") or extracted_bill_date).strip() or extracted_bill_date
+            for row in gem_bill["bill_items"]:
+                if isinstance(row, dict) and row.get("description"):
+                    qty = max(1, int(float(row.get("qty", 1) or 1)))
+                    total = int(float(row.get("amount", row.get("total", 0)) or 0))
+                    unit = int(total / qty) if qty else total
+                    if total > 0:
+                        line_items.append(
+                            {
+                                "date": bill_dt,
+                                "description": str(row["description"]).strip(),
+                                "qty": qty,
+                                "unit_price": unit,
+                                "total": total,
+                            }
+                        )
 
         # 1. Duplicate line item check + 2. IRDAI List II Non-Payable & Consumable Cap checks
         IRDAI_NON_PAYABLE_KEYWORDS = (
@@ -659,6 +625,50 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                 domino_id=domino_id,
             )
 
+        flagged_items = [
+            {
+                "description": d.get("description", "Duplicate Charge"),
+                "issue_type": "DUPLICATE CHARGE",
+                "overcharge_inr": d.get("overcharge_inr", d.get("total", 0)),
+                "total": d.get("total", 0),
+                "reason": d.get("reason", "Duplicate line item billed twice"),
+            }
+            for d in duplicates
+        ] + [
+            {
+                "description": o.get("description", "Inflated / Non-Payable Item"),
+                "issue_type": o.get("category", "IRDAI / CGHS CAP"),
+                "overcharge_inr": o.get("overcharge_inr", o.get("total", 0)),
+                "total": o.get("total", 0),
+                "reason": o.get("reason", "Exceeds CGHS / IRDAI List II guidelines"),
+            }
+            for o in overcharges
+        ]
+
+        # Index redacted hospital bill into Qdrant & ground against CGHS/PM-JAY + IRDAI List II circulars
+        from rag.engine import rag_engine
+        from rag.ingestion import ingest_document_zero_pii
+        from app.routers.rag import build_cited_dispute_letter
+
+        await ingest_document_zero_pii(
+            raw_text=redaction.redacted_text,
+            filename=filename,
+            family_id="demo_kanuru_family",
+            corpus_type="hospital_bill",
+            effective_date=extracted_bill_date,
+        )
+        bill_q = (
+            "CGHS PM-JAY rate cap IRDAI List II non-payable Miscellaneous Admin File Charges "
+            "Paracetamol IV Vial Cotton Pack duplicate bill overcharge "
+            + " ".join(f["description"] for f in flagged_items[:4])
+        )
+        rag_g = await rag_engine.query(
+            bill_q,
+            family_id="demo_kanuru_family",
+            corpus_types=["hospital_bill", "billing_rates"],
+            pii_scrubbed=len(redaction.entities_masked),
+        )
+
         result = {
             "filename": filename,
             "bill_date": extracted_bill_date,
@@ -667,9 +677,12 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             "line_items": line_items,
             "duplicates": duplicates,
             "overcharges": overcharges,
+            "flagged_items": flagged_items,
             "insurance_exclusions": exclusions,
             "redaction_masked_count": len(redaction.entities_masked),
+            "rag_grounding": rag_g.model_dump(),
         }
+        result["dispute_letter"] = build_cited_dispute_letter(result)
         app_state.last_bill_audit = result
         return result
 

@@ -143,6 +143,15 @@ def load_users() -> dict[str, dict[str, Any]]:
 def save_users(users: dict[str, dict[str, Any]]) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     _USERS_FILE.write_text(json.dumps(users, indent=2), encoding="utf-8")
+    try:
+        from services.supabase_service import supabase_service
+
+        if supabase_service.is_configured:
+            for rec in users.values():
+                if isinstance(rec, dict) and rec.get("user_id"):
+                    supabase_service.upsert_family_sync(rec["user_id"], public_profile(rec))
+    except Exception:
+        pass
 
 
 def public_profile(record: dict[str, Any]) -> dict[str, Any]:

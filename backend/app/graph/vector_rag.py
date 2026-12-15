@@ -13,16 +13,17 @@ from sklearn.metrics.pairwise import cosine_similarity
 from app.config import settings
 from app.events import event_bus
 from app.graph.knowledge_graph import FamilyKnowledgeGraph
-from app.providers.aws.session import get_boto_session, track_aws_cost
 from app.schemas import Severity
+from services.gemini_service import gemini_service
+from services.groq_service import groq_service
+from services.supabase_service import supabase_service
 
 
 class DenseEmbeddingEngine:
     """
-    Real Dense Vector Embedding Engine:
-      - USE_AWS=true: Amazon Bedrock `amazon.titan-embed-text-v2:0`
-      - USE_AWS=false: Local FastEmbed ONNX (`BAAI/bge-small-en-v1.5`) with deterministic hashed
-        semantic-projection fallback if model weights cannot be downloaded offline.
+    Real Dense Vector Embedding Engine ($0/month Free-Frontier Stack):
+      - Primary: Google Gemini `gemini-embedding-001` (with Supabase pgvector persistence)
+      - Offline Fallback: Local FastEmbed ONNX (`BAAI/bge-small-en-v1.5`) or hashed semantic projection.
     """
 
     def __init__(self) -> None:
@@ -58,30 +59,16 @@ class DenseEmbeddingEngine:
         if not texts:
             return [], "Local Vector GraphRAG"
 
-        # 1. Amazon Bedrock Titan-Embed-v2 when USE_AWS=true
-        if settings.use_aws:
-            try:
-                client = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
-                out: list[np.ndarray] = []
-                for t in texts:
-                    if t in self._cache:
-                        out.append(self._cache[t])
-                        continue
-                    resp = client.invoke_model(
-                        modelId=settings.bedrock_embed_model_id,
-                        body=json.dumps({"inputText": t[:4000], "dimensions": 512, "normalize": True}),
-                        contentType="application/json",
-                        accept="application/json",
-                    )
-                    payload = json.loads(resp["body"].read())
-                    vec = np.array(payload["embedding"], dtype=np.float32)
-                    self._cache[t] = vec
-                    out.append(vec)
-                    track_aws_cost(0.00002)
-                return out, "Bedrock Titan-Embed-v2"
-            except Exception:
-                if not settings.demo_resilience_mode:
-                    raise
+        # 1. Google Gemini `gemini-embedding-001` (Primary Free-Frontier Vector Engine)
+        if gemini_service.is_configured:
+            missing = [t for t in texts if t not in self._cache]
+            if missing:
+                embs = gemini_service.embed_sync(missing)
+                if embs and len(embs) == len(missing):
+                    for t, vec in zip(missing, embs):
+                        self._cache[t] = vec
+            if all(t in self._cache for t in texts):
+                return [self._cache[t] for t in texts], f"Google Gemini ({settings.gemini_embed_model})"
 
         # 2. Local FastEmbed dense neural embeddings
         fe = self._get_fastembed()
@@ -150,120 +137,33 @@ class CrossEncoderReranker:
         if not candidates:
             return [], "Reranker (empty)"
 
-        # 1. Amazon Bedrock Reranking when USE_AWS=true:
-        #    - Default (ap-southeast-2 zero AccessDenied latency): Titan Embed v2 cosine similarity
-        #      + live Bedrock Nova Micro (`apac.amazon.nova-micro-v1:0`) relevance reranker
-        #    - Optional Cohere Rerank 3.5 when `AWS_ENABLE_COHERE_RERANK=true`
-        if settings.use_aws and not settings.use_cohere_rerank_api:
-            try:
-                br = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
-                micro_id = settings.effective_nova_micro_model_id
-                listing = "\n".join(
-                    f"[{idx}] {c.get('_doc_text', '')[:320]}"
-                    for idx, c in enumerate(candidates[:10])
-                )
-                prompt = (
-                    f"Score relevance (0.0 to 1.0) of each document for the query: {query!r}\n"
-                    'Return ONLY strict JSON array like [{"index":0,"score":0.95}, ...].\n\n'
-                    f"DOCUMENTS:\n{listing}"
-                )
-                resp = br.converse(
-                    modelId=micro_id,
-                    messages=[{"role": "user", "content": [{"text": prompt}]}],
-                    inferenceConfig={"maxTokens": 256, "temperature": 0.0},
-                )
-                track_aws_cost(0.00006)
-                blocks = resp.get("output", {}).get("message", {}).get("content", [])
-                raw = "".join(b.get("text", "") for b in blocks if "text" in b).strip()
-                arr_match = re.search(r"\[.*\]", raw, re.S)
-                llm_scores: dict[int, float] = {}
-                if arr_match:
-                    for item in json.loads(arr_match.group(0)):
-                        if isinstance(item, dict) and "index" in item and "score" in item:
-                            llm_scores[int(item["index"])] = max(0.0, min(1.0, float(item["score"])))
-
-                reranked = []
-                for idx, cand in enumerate(candidates):
-                    titan_sim = float(cand.get("_score", 0.35))
-                    nova_sc = llm_scores.get(idx, titan_sim)
-                    # Blend Titan Embed v2 cosine similarity (40%) + Bedrock Nova Micro relevance (60%)
-                    blended = round(min(0.995, max(0.0, 0.40 * titan_sim + 0.60 * nova_sc)), 4)
-                    reranked.append({**cand, "_rerank_score": blended})
-                reranked.sort(key=lambda x: x["_rerank_score"], reverse=True)
-                return reranked[:top_n], f"Titan Embed v2 + Bedrock Nova Micro Rerank ({micro_id})"
-            except Exception:
-                if not settings.demo_resilience_mode:
-                    raise
-
-        if settings.use_cohere_rerank_api:
-            try:
-                client = get_boto_session(settings.aws_bedrock_region).client("bedrock-agent-runtime")
-                model_arn = (
-                    f"arn:aws:bedrock:{settings.aws_bedrock_region}::foundation-model/"
-                    f"{settings.bedrock_rerank_model_id}"
-                )
-                sources = [
-                    {
-                        "type": "INLINE",
-                        "inlineDocumentSource": {
-                            "type": "TEXT",
-                            "textDocument": {"text": c.get("_doc_text", "")[:2000]},
-                        },
-                    }
-                    for c in candidates
-                ]
-                resp = client.rerank(
-                    queries=[{"type": "TEXT", "textQuery": {"text": query}}],
-                    sources=sources,
-                    rerankingConfiguration={
-                        "type": "BEDROCK_RERANKING_MODEL",
-                        "bedrockRerankingConfiguration": {
-                            "modelConfiguration": {"modelArn": model_arn},
-                            "numberOfResults": min(top_n, len(candidates)),
-                        },
-                    },
-                )
-                track_aws_cost(0.001)
-                reranked = []
-                for item in resp.get("results", []):
-                    idx = int(item["index"])
-                    cand = {**candidates[idx], "_rerank_score": round(float(item["relevanceScore"]), 4)}
-                    reranked.append(cand)
-                return reranked[:top_n], f"Bedrock Rerank ({settings.bedrock_rerank_model_id})"
-            except Exception:
-                if not settings.demo_resilience_mode:
-                    raise
-
-        # 2. Local FlashRank cross-encoder
+        # 1. FlashRank local neural cross-encoder (zero API latency & $0 cost)
         fr = self._get_flashrank()
         if fr is not None:
             try:
                 from flashrank import RerankRequest
 
-                passages = [
-                    {"id": idx, "text": c.get("_doc_text", "")[:1200]}
-                    for idx, c in enumerate(candidates)
-                ]
-                ranked = fr.rerank(RerankRequest(query=query, passages=passages))
-                out = []
-                for r in ranked[:top_n]:
-                    idx = int(r["id"])
-                    score = float(r["score"])
-                    # Blend tinybert probability cleanly with lexical overlap boost
-                    blended = max(score, self._lexical_cross_score(query, candidates[idx].get("_doc_text", ""), float(candidates[idx].get("_score", 0.3))))
-                    out.append({**candidates[idx], "_rerank_score": round(min(0.995, blended), 4)})
-                out.sort(key=lambda x: x["_rerank_score"], reverse=True)
-                return out[:top_n], "FlashRank Cross-Encoder"
+                passages = [{"id": idx, "text": c.get("_doc_text", "")[:512]} for idx, c in enumerate(candidates[:10])]
+                results = fr.rerank(RerankRequest(query=query, passages=passages))
+                score_by_id = {int(r["id"]): float(r.get("score", 0.5)) for r in results}
+                reranked = []
+                for idx, cand in enumerate(candidates):
+                    base_sim = float(cand.get("_score", 0.35))
+                    fr_sc = score_by_id.get(idx, self._lexical_cross_score(query, cand.get("_doc_text", ""), base_sim))
+                    blended = round(min(0.995, max(0.0, 0.35 * base_sim + 0.65 * fr_sc)), 4)
+                    reranked.append({**cand, "_rerank_score": blended})
+                reranked.sort(key=lambda x: x["_rerank_score"], reverse=True)
+                return reranked[:top_n], "FlashRank Cross-Encoder + Gemini Embeddings"
             except Exception:
                 pass
 
-        # 3. Deterministic lexical cross-scorer fallback
-        scored = []
-        for c in candidates:
-            rs = self._lexical_cross_score(query, c.get("_doc_text", ""), float(c.get("_score", 0.3)))
-            scored.append({**c, "_rerank_score": rs})
-        scored.sort(key=lambda x: x["_rerank_score"], reverse=True)
-        return scored[:top_n], "Local Cross-Encoder Reranker"
+        # 2. Deterministic lexical-overlap cross-score fallback
+        reranked = []
+        for cand in candidates:
+            sc = self._lexical_cross_score(query, cand.get("_doc_text", ""), float(cand.get("_score", 0.3)))
+            reranked.append({**cand, "_rerank_score": sc})
+        reranked.sort(key=lambda x: x["_rerank_score"], reverse=True)
+        return reranked[:top_n], "Local Cross-Score Reranker"
 
 
 embedding_engine = DenseEmbeddingEngine()

@@ -138,17 +138,27 @@ export function StoryShelf() {
       setGeneratingBookId(book.id);
       setCinemaStatus((prev) => ({ ...prev, [book.id]: "Building animated bedtime movie..." }));
       try {
-        const res = await apiPost<any>("/api/cinema/generate", {
+        let res = await apiPost<any>("/api/cinema/generate", {
           story_id: book.id,
           mode: "hybrid",
           duration: "5s",
           trigger_luma: false,
+          async_render: true,
         });
+        // Poll background FFmpeg stitching status cleanly until completed
+        if (res.job_id && (res.status === "queued" || res.status === "running")) {
+          for (let attempt = 0; attempt < 30; attempt++) {
+            await new Promise((r) => setTimeout(r, 1200));
+            const st = await apiGet<any>(`/api/cinema/status/${res.job_id}`);
+            res = st;
+            if (st.status === "completed" || st.status === "failed") break;
+          }
+        }
         await refreshAll();
         targetBook = { ...book, movie_url: res.movie_url, movie_duration_sec: res.duration_sec };
         setCinemaStatus((prev) => ({
           ...prev,
-          [book.id]: `Ready (${res.duration_sec || 6}s animated MP4)`,
+          [book.id]: res.movie_url ? `Ready (${res.duration_sec || 6}s animated MP4)` : res.detail || "Render finished",
         }));
       } catch (err: any) {
         setCinemaStatus((prev) => ({ ...prev, [book.id]: `Render note: ${err?.message}` }));

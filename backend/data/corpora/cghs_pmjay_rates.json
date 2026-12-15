@@ -1,0 +1,29 @@
+[
+  {
+    "doc_name": "CGHS & PM-JAY Capped Hospital Rate Schedule (2025)",
+    "page_number": 1,
+    "section": "Room Rent, ICU, Consultation & Diagnostic Caps",
+    "effective_date": "2025-01-15",
+    "state": "All India",
+    "corpus_type": "billing_rates",
+    "text": "CGHS / PM-JAY Standard Rate Benchmarks (Tier-1/Tier-2 Non-NABH & NABH): General Ward Room Rent cap Rs 2,000/day; Semi-Private Room cap Rs 3,000/day; ICU Bed Package cap Rs 5,400/day; Specialist / Cardiology Consultation cap Rs 350-500/visit; Complete Blood Count (CBC) cap Rs 135; 12-Lead ECG cap Rs 150; Paracetamol 500mg IV Infusion Vial MRP/CGHS cap Rs 180-250/vial. Billing Paracetamol 500mg IV Vial at Rs 1,250 represents an inflated overcharge above statutory MRP/CGHS caps."
+  },
+  {
+    "doc_name": "IRDAI Master Circular on Health Insurance Standardization (List I & II)",
+    "page_number": 6,
+    "section": "Annexure I — Non-Payable Administrative & Consumable Exclusions",
+    "effective_date": "2024-05-29",
+    "state": "All India",
+    "corpus_type": "billing_rates",
+    "text": "Under IRDAI Guidelines on Standardization in Health Insurance (List I Optional Items & List II Non-Payable Expenses), hospitals cannot bill insured patients separately for: Miscellaneous Admin and File Charges (e.g. Rs 3,500 documentation/admission/MRD fees), Cotton Pack / Absorbent Cotton, Hand Sanitizer, Routine Surgical Gloves (beyond sterile OT procedure cap), and duplicate line-item charges billed twice on the same service date. Patients have the statutory right to demand itemized credit notes removing duplicate items and IRDAI List II administrative fees."
+  },
+  {
+    "doc_name": "Standard Retail Health Insurance Policy Wording (Senior Citizen Plan)",
+    "page_number": 11,
+    "section": "Section 4.1 — Waiting Periods & Proportionate Deduction Clause",
+    "effective_date": "2024-10-01",
+    "state": "All India",
+    "corpus_type": "billing_rates",
+    "text": "Pre-Existing Disease (PED) Waiting Period: Maximum 36 months continuous coverage per IRDAI 2024 Master Circular (reduced from 48 months). Specific Disease Waiting Period: 24 months for cataract, joint replacement, and hernia. Room Rent Sub-Limit Warning: Choosing a room category exceeding the policy cap (e.g., 1% of Sum Insured per day) triggers proportionate deductions across doctor fees, diagnostics, and procedure charges—except pharmacy/consumables billed at actual MRP."
+  }
+]

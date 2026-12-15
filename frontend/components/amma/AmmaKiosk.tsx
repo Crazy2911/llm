@@ -28,6 +28,7 @@ import {
   stopAllVoice,
 } from "@/lib/tts";
 import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
+import { GroundedAnswer, GroundedRAGPayload } from "@/components/rag/GroundedAnswer";
 
 const GREETINGS: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
   "en-IN":
@@ -105,6 +106,7 @@ export function AmmaKiosk() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [spokenText, setSpokenText] = useState(GREETINGS["en-IN"]);
   const [activeAction, setActiveAction] = useState<string>("IDLE");
+  const [voiceRagProof, setVoiceRagProof] = useState<GroundedRAGPayload | null>(null);
 
   const recRef = useRef<any>(null);
   const storyRecRef = useRef<any>(null);
@@ -168,8 +170,21 @@ export function AmmaKiosk() {
         },
         ctrl.signal
       );
-      setActiveAction(res.action);
-      playAudible(res.spoken_response, res.audio_url, l);
+      if (res.action === "CLARIFY_INTENT" && transcript.trim().length >= 3) {
+        // Cross-Lingual Elder Voice RAG: Speak Telugu/Hindi -> Retrieve English -> Answer in Telugu/Hindi + Proof Card
+        const ragResp = await apiPost<any>(
+          "/api/voice/rag-ask",
+          { question: transcript.trim(), language: l },
+          ctrl.signal
+        );
+        setActiveAction("VOICE_RAG");
+        setVoiceRagProof(ragResp.rag_grounding || null);
+        playAudible(ragResp.spoken_response, ragResp.audio_url, l);
+      } else {
+        setVoiceRagProof(null);
+        setActiveAction(res.action);
+        playAudible(res.spoken_response, res.audio_url, l);
+      }
       await refreshAll();
     } catch (err: any) {
       if (err?.name !== "AbortError") {
@@ -191,8 +206,22 @@ export function AmmaKiosk() {
       fd.append("transcript", "");
       fd.append("last_spoken", spokenText);
       const res = await apiPostForm<any>("/api/voice/route-audio", fd, ctrl.signal);
-      setActiveAction(res.action);
-      playAudible(res.spoken_response, res.audio_url, l);
+      const resolvedTx = String(res.resolved_transcript || "").trim();
+      if (res.action === "CLARIFY_INTENT" && resolvedTx.length >= 3) {
+        // Cross-Lingual Elder Voice RAG: Speak Telugu/Hindi -> Retrieve English -> Answer in Telugu/Hindi + Proof Card
+        const ragResp = await apiPost<any>(
+          "/api/voice/rag-ask",
+          { question: resolvedTx, language: l },
+          ctrl.signal
+        );
+        setActiveAction("VOICE_RAG");
+        setVoiceRagProof(ragResp.rag_grounding || null);
+        playAudible(ragResp.spoken_response, ragResp.audio_url, l);
+      } else {
+        setVoiceRagProof(null);
+        setActiveAction(res.action);
+        playAudible(res.spoken_response, res.audio_url, l);
+      }
       await refreshAll();
     } catch (err: any) {
       if (err?.name !== "AbortError") {
@@ -570,6 +599,16 @@ export function AmmaKiosk() {
             </div>
             {spokenText}
           </div>
+
+          {/* Cross-Lingual English Source Proof Card (Speak Telugu/Hindi -> English Source Proof) */}
+          {voiceRagProof && (
+            <div className="mt-3 w-full text-left" data-testid="amma-crosslingual-proof">
+              <GroundedAnswer
+                data={voiceRagProof}
+                title="Verified English Source Proof (Cross-Lingual Voice RAG)"
+              />
+            </div>
+          )}
         </div>
 
         {/* Welfare Fall Check Override Buttons */}

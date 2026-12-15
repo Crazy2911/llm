@@ -227,74 +227,21 @@ class MaskVaultAgent(BaseAgent):
         w, h = img.size
 
         # 1. Live Amazon Rekognition (`detect_text`) tight WORD bounding boxes (4px padding, zero full-width stripes)
-        if settings.use_aws:
-            try:
-                from app.providers.aws.session import get_boto_session, track_aws_cost
+        # 1. Local Offline pytesseract OCR (Zero API cost, runs 100% locally — no AWS Rekognition)
+        from services.ocr_redaction_service import local_ocr_service
 
-                rek = get_boto_session(settings.aws_region).client("rekognition")
-                resp = rek.detect_text(Image={"Bytes": image_bytes})
-                track_aws_cost(0.001)
-                boxes: list[dict[str, Any]] = []
-                for det in resp.get("TextDetections", []):
-                    if det.get("Type") == "WORD" and det.get("DetectedText") and det.get("Geometry"):
-                        bb = det["Geometry"]["BoundingBox"]
-                        x0 = max(0, int(bb["Left"] * w) - 4)
-                        y0 = max(0, int(bb["Top"] * h) - 4)
-                        x1 = min(w, int((bb["Left"] + bb["Width"]) * w) + 4)
-                        y1 = min(h, int((bb["Top"] + bb["Height"]) * h) + 4)
-                        # Guard against full-width stripes: skip boxes wider than 65% of full image width
-                        if (x1 - x0) <= int(w * 0.65):
-                            boxes.append({"text": det["DetectedText"], "box": (x0, y0, x1, y1)})
-                if boxes:
-                    return boxes, "AWS Rekognition Tight Word-BBox OCR"
-            except Exception:
-                pass
-
-        # 1b. Optional AWS Textract WORD bounding boxes (only when AWS_ENABLE_TEXTRACT=true)
-        if settings.use_textract_api:
-            try:
-                from app.providers.aws.session import get_boto_session
-
-                textract = get_boto_session(settings.aws_region).client("textract")
-                resp = textract.detect_document_text(Document={"Bytes": image_bytes})
-                boxes = []
-                for blk in resp.get("Blocks", []):
-                    if blk.get("BlockType") == "WORD" and blk.get("Text"):
-                        bb = blk["Geometry"]["BoundingBox"]
-                        x0 = max(0, int(bb["Left"] * w) - 3)
-                        y0 = max(0, int(bb["Top"] * h) - 2)
-                        x1 = min(w, int((bb["Left"] + bb["Width"]) * w) + 3)
-                        y1 = min(h, int((bb["Top"] + bb["Height"]) * h) + 2)
-                        boxes.append({"text": blk["Text"], "box": (x0, y0, x1, y1)})
-                if boxes:
-                    return boxes, "AWS Textract Word-BBox OCR"
-            except Exception:
-                pass
-
-        # 2. Local Tesseract TSV word bounding boxes
-        if shutil.which("tesseract"):
-            try:
-                with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-                    img.save(tmp.name, format="PNG")
-                    out = subprocess.check_output(
-                        ["tesseract", tmp.name, "stdout", "tsv"],
-                        stderr=subprocess.DEVNULL,
-                        text=True,
-                        timeout=6,
-                    )
-                boxes = []
-                for row in out.splitlines()[1:]:
-                    cols = row.split("\t")
-                    if len(cols) >= 12 and cols[11].strip():
-                        x, y, bw, bh = int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9])
-                        if bw > 2 and bh > 2:
-                            boxes.append(
-                                {"text": cols[11].strip(), "box": (max(0, x - 2), max(0, y - 2), min(w, x + bw + 2), min(h, y + bh + 2))}
-                            )
-                if boxes:
-                    return boxes, "Local Tesseract Word-BBox OCR"
-            except Exception:
-                pass
+        tess_words, tess_engine = local_ocr_service.extract_word_boxes(img)
+        if tess_words:
+            boxes: list[dict[str, Any]] = []
+            for tw in tess_words:
+                x0 = max(0, int(tw["x0"]) - 4)
+                y0 = max(0, int(tw["y0"]) - 4)
+                x1 = min(w, int(tw["x1"]) + 4)
+                y1 = min(h, int(tw["y1"]) + 4)
+                if (x1 - x0) <= int(w * 0.65):
+                    boxes.append({"text": tw["text"], "box": (x0, y0, x1, y1)})
+            if boxes:
+                return boxes, f"{tess_engine} + Presidio Tight Word-BBox"
 
         # 3. Dynamic pixel ink-projection line & token segmenter mapped to document text
         gray = np.array(img.convert("L"))
@@ -451,13 +398,15 @@ class MaskVaultAgent(BaseAgent):
         image_bytes: Optional[bytes] = None,
         domino_id: Optional[str] = None,
     ) -> RedactionResult:
-        res = self.redact_text_sync(text)
+        import asyncio
+
+        res = await asyncio.to_thread(self.redact_text_sync, text)
         bbox_count = 0
         ocr_engine = ""
         if image_bytes:
-            # Build clean line-aligned OCR hint from prescription lines if present
-            before_b64, after_b64, matched_boxes, ocr_engine = self.redact_image_bytes(
-                image_bytes, token_map=res.token_map, known_text=text
+            # Run CPU-bound OCR + Pillow Gaussian blur off-thread via asyncio.to_thread()
+            before_b64, after_b64, matched_boxes, ocr_engine = await asyncio.to_thread(
+                self.redact_image_bytes, image_bytes, res.token_map, text
             )
             res.before_image_b64 = before_b64
             res.after_image_b64 = after_b64

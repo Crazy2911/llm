@@ -79,43 +79,36 @@ class KavachScamAgent(BaseAgent):
                 detected.append(label)
         return min(99.0, round(score, 1)), detected
 
-    async def _classify_multilingual_bedrock(self, text: str, language: str = "auto") -> Optional[dict]:
-        """Use Amazon Bedrock Nova Micro/Pro for multilingual English/Telugu/Hindi/Tenglish scam classification."""
-        import asyncio
-        import json
-        from app.config import settings
-        from app.providers.aws.session import get_boto_session, track_aws_cost
+    async def _classify_multilingual_frontier(self, text: str, language: str = "auto") -> tuple[Optional[dict], str]:
+        """
+        Multilingual English/Telugu/Hindi/Tenglish scam classification:
+          1. Primary: Google Gemini `gemini-4-hydrogen`
+          2. Fallback: Groq `llama-3.3-70b-versatile`
+        """
+        from services.gemini_service import gemini_service
+        from services.groq_service import groq_service
 
-        if not settings.use_aws or not text.strip():
-            return None
+        if not text.strip():
+            return None, ""
 
-        def _call() -> dict:
-            br = get_boto_session(settings.aws_bedrock_region).client("bedrock-runtime")
-            model_id = settings.effective_nova_micro_model_id
-            prompt = (
-                "You are a senior-safety phone scam detector fluent in English, Telugu, Hindi, and Tenglish/Hinglish.\n"
-                f"Analyze this phone call transcript (language hint: {language}):\n"
-                f'"""{text[:1500]}"""\n\n'
-                "Detect whether the caller is attempting ANY financial coercion (UPI/OTP/PhonePe/GPay/bank transfer/dabbulu pampinchu/paise bhejo), "
-                "authority impersonation (police/CBI/customs/digital arrest), or urgency/secrecy manipulation.\n"
-                'Return ONLY strict JSON: {"social_engineering_score": 0-100, "english_translation": "...", "tactics": ["..."], "is_scam": true|false}.'
-            )
-            resp = br.converse(
-                modelId=model_id,
-                messages=[{"role": "user", "content": [{"text": prompt}]}],
-                inferenceConfig={"maxTokens": 260, "temperature": 0.0},
-            )
-            track_aws_cost(0.00008)
-            blocks = resp.get("output", {}).get("message", {}).get("content", [])
-            raw = "".join(b.get("text", "") for b in blocks if "text" in b).strip()
-            m = re.search(r"\{.*\}", raw, re.S)
-            return json.loads(m.group(0)) if m else {}
+        gem = await gemini_service.classify_scam_intent(text, language=language)
+        if gem is not None and "social_engineering_score" in gem:
+            return gem, "Google Gemini (gemini-4-hydrogen) Scam Classifier"
 
-        try:
-            res = await asyncio.to_thread(_call)
-            return res if isinstance(res, dict) and "social_engineering_score" in res else None
-        except Exception:
-            return None
+        groq_res = await groq_service.chat_json(
+            prompt=(
+                f"Analyze this phone call transcript (language hint={language}) for Indian phone scams "
+                "(police/CBI/customs digital arrest, UPI/OTP/PhonePe/GPay/bank coercion, Telugu/Hindi dabbulu/paise demands). "
+                "Normal polite greetings must score < 15. Clear scams score >= 85.\n"
+                f"Transcript: {text[:1500]!r}\n"
+                'Return JSON: {"social_engineering_score": 0-100, "tactics": ["..."], "reason": "..."}'
+            ),
+            system_instruction="You are KavachScam senior-safety scam classifier. Return strict JSON.",
+            temperature=0.0,
+        )
+        if groq_res is not None and "social_engineering_score" in groq_res:
+            return groq_res, "Groq (llama-3.3-70b-versatile) Scam Classifier"
+        return None, ""
 
     async def analyze_call(
         self,
@@ -125,9 +118,12 @@ class KavachScamAgent(BaseAgent):
         domino_id: Optional[str] = None,
         language: str = "auto",
     ) -> ScamAnalysisResult:
+        import asyncio
         from app.clients.cloudflare_ai import transcribe_audio_whisper
+        from services.groq_service import groq_service
 
         audio_url: Optional[str] = None
+        stt_tool = ""
         # Strictly keep the CBI Digital Arrest script ONLY on the explicit simulated sample path
         if use_sample:
             sample_wav = SAMPLE_DATA_DIR / "scam_call.wav"
@@ -138,25 +134,37 @@ class KavachScamAgent(BaseAgent):
         else:
             audio_bytes = audio_bytes or b""
             if not (transcript or "").strip() and audio_bytes:
-                whisper_tx = await transcribe_audio_whisper(audio_bytes, filename="kavach_mic.webm")
-                if whisper_tx:
-                    transcript = whisper_tx
+                # Primary STT: Groq whisper-large-v3-turbo (auto-detects Telugu/Hindi/English)
+                groq_tx = await groq_service.transcribe_audio(
+                    audio_bytes,
+                    filename="kavach_mic.webm",
+                    language=None if language == "auto" else language,
+                )
+                if groq_tx and groq_tx.get("transcript"):
+                    transcript = groq_tx["transcript"]
+                    stt_tool = f"Groq ({groq_tx.get('model', 'whisper-large-v3-turbo')})"
+                else:
+                    whisper_tx = await transcribe_audio_whisper(audio_bytes, filename="kavach_mic.webm")
+                    if whisper_tx:
+                        transcript = whisper_tx
+                        stt_tool = "Cloudflare Whisper STT"
 
-        # 1. Layer 1: Pretrained HF Audio Deepfake Classification (if HF_TOKEN set) + FFmpeg->16kHz WAV SciPy Spoof DSP
-        from app.providers.hf.inference import hf_client
-
-        spoof_prob, features = score_acoustic_spoof(audio_bytes) if audio_bytes else (12.0, {
-            "spectral_flatness": 0.08,
-            "mfcc_delta_variance": 0.55,
-            "pitch_jitter_pct": 1.85,
-            "hf_artifact_ratio": 0.04,
-        })
-        audio_tool = "KavachScam Acoustic Spoof DSP (16kHz PCM)"
+        # 1. Layer 1: SciPy Acoustic Spoof DSP run off-thread via asyncio.to_thread
         if audio_bytes:
-            hf_audio = await hf_client.classify_audio_deepfake(audio_bytes)
-            if hf_audio is not None:
-                spoof_prob = round(0.65 * hf_audio["synthetic_voice_probability"] + 0.35 * spoof_prob, 1)
-                audio_tool = hf_audio["source"]
+            spoof_prob, features = await asyncio.to_thread(score_acoustic_spoof, audio_bytes)
+        else:
+            spoof_prob, features = (
+                12.0,
+                {
+                    "spectral_flatness": 0.08,
+                    "mfcc_delta_variance": 0.55,
+                    "pitch_jitter_pct": 1.85,
+                    "hf_artifact_ratio": 0.04,
+                },
+            )
+        audio_tool = "KavachScam SciPy Acoustic Spoof DSP (16kHz PCM)"
+        if stt_tool:
+            audio_tool = f"{stt_tool} + {audio_tool}"
 
         await self.emit(
             tool_used=audio_tool,
@@ -172,42 +180,21 @@ class KavachScamAgent(BaseAgent):
             metadata=features,
         )
 
-        # 2. Layer 2: Multilingual Social-Engineering Intent Classification (Bedrock Nova Micro + Telugu/Hindi/Tenglish rules + HF Zero-Shot)
+        # 2. Layer 2: Multilingual Social-Engineering Intent Classification
+        #    Primary: Google Gemini `gemini-4-hydrogen` -> Fallback: Groq `llama-3.3-70b-versatile` + EN/TE/HI rules
         text = (transcript or "").strip()
         intent_score, tactics = self._score_social_engineering(text)
         nlp_tool = "KavachScam Multilingual Classifier (EN/TE/HI/Tenglish)"
 
-        bedrock_scam = await self._classify_multilingual_bedrock(text, language=language)
-        if bedrock_scam is not None:
-            br_score = float(bedrock_scam.get("social_engineering_score", 0.0))
+        frontier_scam, frontier_tool = await self._classify_multilingual_frontier(text, language=language)
+        if frontier_scam is not None:
+            br_score = float(frontier_scam.get("social_engineering_score", 0.0))
             intent_score = round(max(intent_score, min(99.5, br_score)), 1)
-            for t in bedrock_scam.get("tactics") or []:
+            for t in frontier_scam.get("tactics") or []:
                 ts = str(t).strip()
                 if ts and ts not in tactics:
                     tactics.append(ts)
-            nlp_tool = "AWS Bedrock Nova Micro Multilingual Scam Classifier"
-
-        if text:
-            hf_zs = await hf_client.zero_shot_classify(
-                text,
-                candidate_labels=[
-                    "digital arrest police scam",
-                    "financial OTP or UPI transfer coercion",
-                    "urgent secrecy fraud manipulation",
-                    "normal benign family conversation",
-                ],
-            )
-            if hf_zs is not None and hf_zs.get("scores"):
-                sc = hf_zs["scores"]
-                benign = sc.get("normal benign family conversation", 0.0)
-                scam_max = max(
-                    sc.get("digital arrest police scam", 0.0),
-                    sc.get("financial OTP or UPI transfer coercion", 0.0),
-                    sc.get("urgent secrecy fraud manipulation", 0.0),
-                ) * 100.0
-                if benign < 0.60:
-                    intent_score = round(max(intent_score, scam_max), 1)
-                nlp_tool = f"{nlp_tool} + {hf_zs['source']}"
+            nlp_tool = frontier_tool or nlp_tool
 
         # Risk Escalation Formula (Task 6): NEVER let natural human voice drag down high social_engineering_score!
         weighted_avg = 0.45 * spoof_prob + 0.55 * intent_score
@@ -257,6 +244,20 @@ class KavachScamAgent(BaseAgent):
                 dispatch_sns=True,
             )
 
+        # 3. Ground fraud warning against official MHA I4C / RBI Sachet / TRAI advisories in Qdrant
+        from rag.engine import rag_engine
+
+        advisory_q = (
+            f"MHA I4C RBI Sachet TRAI cybercrime scam advisory {' '.join(tactics)} {text[:240]}"
+            if (is_blocked or tactics)
+            else f"RBI TRAI senior phone call verification safety {text[:180]}"
+        )
+        rag_grounding = await rag_engine.query(
+            advisory_q,
+            family_id="public",
+            corpus_types=["cybercrime_advisory"],
+        )
+
         res = ScamAnalysisResult(
             synthetic_voice_probability=spoof_prob,
             social_engineering_score=intent_score,
@@ -268,7 +269,9 @@ class KavachScamAgent(BaseAgent):
             audio_url=audio_url,
             triage=triage,
         )
-        app_state.last_scam_result = res.model_dump()
+        dumped = res.model_dump()
+        dumped["rag_grounding"] = rag_grounding.model_dump()
+        app_state.last_scam_result = dumped
         return res
 
 

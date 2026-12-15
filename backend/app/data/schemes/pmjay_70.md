@@ -11,6 +11,6 @@
 - **Required Documents:** Aadhaar Card, Age Proof (Aadhaar DOB), Mobile Number linked to Aadhaar, Passport Photo.
 - **Application Checklist:**
   1. Visit beneficiary.nha.gov.in or open the Ayushman App and select "Enroll 70+ Senior Citizen".
-  2. Complete Aadhaar OTP e-KYC for Savitri Devi (Age 72 — immediately eligible).
-  3. Download the Ayushman Vay Vandana Card immediately and register it at the Vijayawada hospital TPA desk before discharge billing.
+  2. Complete Aadhaar OTP e-KYC for your eligible 70+ senior parent.
+  3. Download the Ayushman Vay Vandana Card immediately and register it at the empanelled hospital TPA desk before discharge billing.
   4. Verify empanelled hospital package rates to dispute inflated consumable charges.
