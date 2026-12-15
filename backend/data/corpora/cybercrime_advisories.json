@@ -5,7 +5,7 @@
     "section": "Alert Bulletin I4C-2025-DA01 — Authority Impersonation",
     "effective_date": "2025-02-20",
     "state": "All India",
-    "corpus_type": "cybercrime_advisory",
+    "corpus_type": "cybercrime_advisories",
     "text": "Indian Cybercrime Coordination Centre (MHA I4C) Official Warning: Neither CBI, Mumbai Police, ED, RBI, nor Customs conducts 'Digital Arrest' over phone or video calls. Scammers impersonate police inspectors claiming a customs parcel, drugs, or grandchild arrest, forbidding victims from calling family ('do not tell anyone / evariki cheppoddu') and coercing immediate UPI/RTGS transfers into 'verification' accounts. Disconnect immediately and report on National Cybercrime Helpline 1930 or cybercrime.gov.in."
   },
   {
@@ -14,7 +14,7 @@
     "section": "OTP, UPI, PhonePe/GPay Coercion & Zero-Liability Reporting",
     "effective_date": "2025-01-05",
     "state": "All India",
-    "corpus_type": "cybercrime_advisory",
+    "corpus_type": "cybercrime_advisories",
     "text": "Reserve Bank of India (RBI) Consumer Protection Directive: No bank official, police officer, or government agency ever asks for an OTP, UPI PIN, PhonePe/GPay collect approval, or 'bail/verification' transfer (dabbulu pampinchu / paise bhejo). Entering a UPI PIN ONLY debits money—never receives funds. If coerced or defrauded, freeze the bank account and call 1930 within the golden hour to block funds across beneficiary banks."
   },
   {
@@ -23,7 +23,7 @@
     "section": "Synthetic Voice Spoofing & Senior Verification Protocol",
     "effective_date": "2025-03-10",
     "state": "All India",
-    "corpus_type": "cybercrime_advisory",
+    "corpus_type": "cybercrime_advisories",
     "text": "TRAI / CERT-In Alert on AI Voice-Cloning Fraud: Fraudsters clone 3-10 seconds of a grandchild's or family member's voice from social media to stage fake accident/arrest panic calls targeting senior citizens. Acoustic signatures include unnatural pitch-jitter flattening and high-frequency vocoder artifacts. Always hang up and call back the family member directly on their saved number before taking any financial action."
   }
 ]

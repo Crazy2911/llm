@@ -17,8 +17,9 @@ import {
 import { apiPostForm } from "@/lib/api";
 import { useKutumbStore } from "@/lib/store";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
+import { BeforeAfterSlider } from "@/components/consumer/BeforeAfterSlider";
 
-type SmartHint = "auto" | "prescription" | "bill" | "fridge";
+type SmartHint = "auto" | "prescription" | "lab_report" | "hospital_bill" | "fridge_photo" | "insurance_vault" | "textbook";
 
 export function SmartDropzoneCard() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
@@ -29,7 +30,7 @@ export function SmartDropzoneCard() {
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [output, setOutput] = useState<{
-    routed_to: "dischargeshield" | "billaudit" | "fridge";
+    routed_to: string;
     classification_reason: string;
     result: any;
   } | null>(null);
@@ -41,7 +42,7 @@ export function SmartDropzoneCard() {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("hint", hint);
-      const res = await apiPostForm<any>("/api/smart/analyze", fd);
+      const res = await apiPostForm<any>("/api/smart-scan", fd);
       setOutput(res);
       await refreshAll();
     } catch (err: any) {
@@ -131,9 +132,12 @@ export function SmartDropzoneCard() {
           {(
             [
               ["auto", "Auto-Route"],
-              ["prescription", "Prescription / Pill"],
-              ["bill", "Hospital Bill"],
-              ["fridge", "Fridge Photo"],
+              ["prescription", "Prescription"],
+              ["lab_report", "Lab Report"],
+              ["hospital_bill", "Hospital Bill"],
+              ["fridge_photo", "Fridge Photo"],
+              ["insurance_vault", "Policy / Vault"],
+              ["textbook", "Textbook"],
             ] as const
           ).map(([k, lbl]) => (
             <button
@@ -238,8 +242,8 @@ export function SmartDropzoneCard() {
             </button>
           </div>
 
-          {/* 1. Prescription / Discharge result */}
-          {output.routed_to === "dischargeshield" && output.result && (
+          {/* 1. Prescription / Discharge result + Interactive MaskVault Before/After Slider */}
+          {(output.routed_to === "dischargeshield" || output.routed_to === "prescription") && output.result && (
             <div className="space-y-3">
               <p className="text-sm font-semibold text-[#1F2937]">{output.result.summary}</p>
               {output.result.synced_to_member && (
@@ -284,18 +288,26 @@ export function SmartDropzoneCard() {
                       </button>
                     </div>
                   </div>
-                  <img
-                    src={output.result.redaction.after_image_b64}
-                    alt="Redacted prescription preview"
-                    className="max-h-56 w-full rounded-lg border border-[#ECE7DF] object-contain"
-                  />
+                  {output.result.redaction?.before_image_b64 ? (
+                    <BeforeAfterSlider
+                      beforeSrc={output.result.redaction.before_image_b64}
+                      afterSrc={output.result.redaction.after_image_b64}
+                      piiStatus={output.result.redaction.pii_status}
+                    />
+                  ) : (
+                    <img
+                      src={output.result.redaction.after_image_b64}
+                      alt="Redacted prescription preview"
+                      className="max-h-56 w-full rounded-lg border border-[#ECE7DF] object-contain"
+                    />
+                  )}
                 </div>
               )}
             </div>
           )}
 
           {/* 2. Hospital Bill Audit result */}
-          {output.routed_to === "billaudit" && output.result && (
+          {(output.routed_to === "billaudit" || output.routed_to === "hospital_bill") && output.result && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-[#1F2937]">
                 <span className="flex items-center gap-1.5">
@@ -336,7 +348,7 @@ export function SmartDropzoneCard() {
           )}
 
           {/* 3. Fridge Meal Plan result */}
-          {output.routed_to === "fridge" && output.result && (
+          {(output.routed_to === "fridge" || output.routed_to === "fridge_photo") && output.result && (
             <div className="space-y-2.5">
               <div className="text-sm font-bold text-[#1F2937]">{output.result.shared_base_meal}</div>
               {output.result.allergen_alert && (
@@ -370,7 +382,52 @@ export function SmartDropzoneCard() {
             </div>
           )}
 
-          {/* Universal Inline Citations & Source Proof for Prescription / Bill / Fridge */}
+          {/* 4. Lab Report result */}
+          {output.routed_to === "lab_report" && output.result && (
+            <div className="space-y-2 text-xs text-[#1F2937]">
+              <div className="font-bold text-[#2E7D5B]">
+                Lab Report Indexed ({output.result.extracted_count || 0} biomarker reading(s) saved to LabPulse)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(output.result.biomarkers || []).map((b: any, i: number) => (
+                  <span
+                    key={i}
+                    className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1F2937]"
+                  >
+                    {b.test_name}: {b.value} {b.unit}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 5. Insurance / Legal Vault result */}
+          {output.routed_to === "insurance_vault" && output.result?.item && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
+              <div className="font-bold">
+                Saved to KutumbVault: {output.result.item.title} ({output.result.item.category})
+              </div>
+              <div className="mt-1 text-[11px]">
+                Expiry: {output.result.item.expiry_date || "Not listed"} · Nominee:{" "}
+                {output.result.item.nominee || "Missing — Flagged in Renewal Radar"}
+              </div>
+            </div>
+          )}
+
+          {/* 6. School Textbook result */}
+          {output.routed_to === "textbook" && output.result && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+              <div className="font-bold">
+                Indexed to StudyBuddy: {output.result.doc_name} ({output.result.chunks_indexed} chunks across{" "}
+                {output.result.pages_parsed} page(s))
+              </div>
+              <div className="mt-0.5 text-[11px]">
+                Ready for cited homework Q&amp;A and 5-question quizzes inside Kids Tablet → StudyBuddy Tutor.
+              </div>
+            </div>
+          )}
+
+          {/* Universal Inline Citations & Source Proof for Prescription / Bill / Fridge / Lab */}
           {output.result?.rag_grounding && (
             <GroundedAnswer
               data={output.result.rag_grounding}

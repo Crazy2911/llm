@@ -68,11 +68,7 @@ def evaluate_policy_guard_sync(
             overlap = len(ctx_tokens & out_tokens) / max(1, min(len(out_tokens), 25))
             grounded_ratio = round(min(1.0, overlap * 1.45 + 0.35), 3)
 
-    source = (
-        f"Bedrock Guardrail ({settings.bedrock_guardrail_id})"
-        if (settings.use_aws and settings.bedrock_guardrail_id)
-        else "Local Deterministic Policy Guard"
-    )
+    source = "Local Non-Diagnostic Policy Guard"
     return GuardrailVerdict(
         passed=len(interventions) == 0 and grounded_ratio >= 0.4,
         sanitized_text=sanitized,

@@ -42,7 +42,7 @@ def test_free_frontier_services_and_health_matrix():
     resp = client.get("/api/system/health-models")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["stack"] == "v2-free-frontier ($0/month)"
+    assert "$0/month" in data["stack"]
     assert data["session_cost_usd"] == 0.0
     models_text = json.dumps(data["models"])
     assert "gemini-4-hydrogen" in models_text

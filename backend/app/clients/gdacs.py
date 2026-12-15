@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from typing import Any
@@ -35,12 +36,15 @@ async def fetch_gdacs_events(
     """Poll UN GDACS public REST API for nearby flood/cyclone/earthquake/heatwave alerts."""
     url = "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH"
     try:
-        async with httpx.AsyncClient(timeout=settings.external_api_timeout_sec) as client:
-            resp = await client.get(
-                url,
-                params={"eventlist": "EQ,TC,FL,DR,WF", "alertlevel": "Green;Orange;Red"},
-            )
-            if resp.status_code == 200:
+        async def _poll():
+            async with httpx.AsyncClient(timeout=settings.external_api_timeout_sec) as client:
+                return await client.get(
+                    url,
+                    params={"eventlist": "EQ,TC,FL,DR,WF", "alertlevel": "Green;Orange;Red"},
+                )
+
+        resp = await asyncio.wait_for(_poll(), timeout=min(float(settings.external_api_timeout_sec), 3.5))
+        if resp.status_code == 200:
                 data = resp.json()
                 features = data.get("features", [])
                 parsed: list[dict[str, Any]] = []

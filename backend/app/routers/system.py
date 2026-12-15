@@ -148,8 +148,7 @@ async def system_health_models():
     ]
 
     return {
-        "stack": "v2-free-frontier ($0/month)",
-        "use_aws": False,
+        "stack": "v2-kutumbos-complete ($0/month Zero-AWS)",
         "gemini_configured": gem_ready,
         "groq_configured": groq_ready,
         "cloudflare_configured": cf_ready,
@@ -157,9 +156,7 @@ async def system_health_models():
         "resend_configured": resend_ready,
         "ffmpeg_available": ffmpeg_ok,
         "session_cost_usd": 0.0,
-        "session_aws_cost_usd": 0.0,
-        "budget_soft_cap_usd": settings.aws_budget_soft_cap_usd,
-        "budget_remaining_usd": settings.aws_budget_soft_cap_usd,
+        "budget_soft_cap_usd": 0.0,
         "models": models,
     }
 
@@ -285,6 +282,7 @@ async def cinema_generate_movie(body: CinemaGenerateRequest, background_tasks: B
 
 @router.get("/cinema/status/{job_id}")
 @router.get("/cinema/job/{job_id}")
+@router.get("/kathapulse/jobs/{job_id}")
 async def cinema_job_status(job_id: str):
     if job_id not in _CINEMA_JOBS:
         raise HTTPException(status_code=404, detail="Cinema job not found")

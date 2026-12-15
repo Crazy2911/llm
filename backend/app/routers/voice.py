@@ -130,15 +130,20 @@ def _match_story_for_aarav(text: str) -> Optional[dict[str, Any]]:
 
 async def _maybe_polly_tts(text: str, language: str) -> Optional[str]:
     """
-    Zero-cost neural speech synthesis via Edge-TTS:
-      - te-IN -> te-IN-ShrutiNeural
-      - hi-IN -> hi-IN-SwaraNeural
-      - en-IN -> en-IN-NeerjaNeural
-    Falls back cleanly to browser Web Speech if offline.
+    Indic Voice TTS:
+      - Optional Sarvam Bulbul V4 Flash when SARVAM_API_KEY is configured
+      - Zero-config default: Edge-TTS (te-IN-ShrutiNeural, hi-IN-SwaraNeural, en-IN-NeerjaNeural)
     """
     import uuid
+    from services.sarvam_service import sarvam_service
     from services.supabase_service import supabase_service
     from services.tts_service import edge_tts_service
+
+    if sarvam_service.is_configured:
+        wav_bytes = await sarvam_service.synthesize_bulbul(text, language=language)
+        if wav_bytes:
+            key = f"tts/voice_cmd_{uuid.uuid4().hex[:8]}.wav"
+            return await supabase_service.upload_media(key, wav_bytes, "audio/wav")
 
     mp3_bytes = await edge_tts_service.synthesize_mp3(text, language=language)
     if mp3_bytes:

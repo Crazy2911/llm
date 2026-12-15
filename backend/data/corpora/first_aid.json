@@ -1,0 +1,29 @@
+[
+  {
+    "doc_name": "WHO & Indian Red Cross First-Aid Protocols (2025)",
+    "page_number": 1,
+    "section": "Elderly Fall, Hip/Head Injury Stabilization & Anticoagulant Warning",
+    "effective_date": "2025-02-01",
+    "state": "All India",
+    "corpus_type": "first_aid",
+    "text": "ELDERLY FALL PROTOCOL: (1) Do NOT pull the senior up forcefully if they report hip, back, or neck pain, limb shortening, or cannot bear weight—stabilize in place and call 108 / 112 ambulance. (2) ANTICOAGULANT / ANTIPLATELET BLEEDING WARNING: If the fallen person takes Aspirin (Ecosprin), Clopidogrel, Warfarin, or Apixaban and bumped their head, treat ANY head impact as urgent ER evaluation even without external bleeding due to delayed intracranial hemorrhage risk. (3) Check breathing, consciousness, and blood sugar; keep warm and loosen tight clothing."
+  },
+  {
+    "doc_name": "WHO & Indian Red Cross First-Aid Protocols (2025)",
+    "page_number": 2,
+    "section": "Hypoglycemia Sugar Protocol, Anaphylaxis & Heat Exhaustion",
+    "effective_date": "2025-02-01",
+    "state": "All India",
+    "corpus_type": "first_aid",
+    "text": "HYPOGLYCEMIA (< 70 mg/dL, sweating, trembling, confusion): Follow the 15-15 Rule if conscious—give 15g fast-acting sugar (3 teaspoons glucose powder in water or 120mL fruit juice), recheck after 15 minutes; NEVER force fluids if unconscious. ANAPHYLAXIS (severe peanut/nut/food allergic reaction with lip swelling, hives, wheezing): Call emergency 108 immediately, administer prescribed epinephrine auto-injector if available, and lay flat with legs elevated. HEAT EXHAUSTION (> 38C heatwave): Move to cool shaded room, apply cool damp cloths to neck/axillae, and sip ORS electrolytes slowly."
+  },
+  {
+    "doc_name": "WHO & Indian Red Cross First-Aid Protocols (2025)",
+    "page_number": 3,
+    "section": "Stroke FAST Check & Chest Pain Golden Hour",
+    "effective_date": "2025-02-01",
+    "state": "All India",
+    "corpus_type": "first_aid",
+    "text": "STROKE FAST CHECK: Face drooping on one side, Arm weakness/drift, Speech slurred or incoherent, Time to call emergency 108 immediately (Golden Hour thrombolysis window < 4.5 hours; note exact symptom onset time). CHEST PAIN GOLDEN HOUR: If crushing chest pressure radiates to jaw/left arm with sweating or breathlessness, seat person upright at rest, call ambulance immediately, keep ICE Card & active medication list ready for ER triage, and do not let them drive themselves."
+  }
+]

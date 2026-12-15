@@ -7,24 +7,16 @@ from app.schemas import Severity
 from mcp_server import MCP_TOOL_REGISTRY
 
 
-def get_strands_status() -> dict[str, Any]:
-    """Verify AWS Strands Agents SDK (`strands-agents`) availability & MCP tool registration."""
-    try:
-        import strands
-
-        return {
-            "installed": True,
-            "sdk": "strands-agents",
-            "version": getattr(strands, "__version__", "1.x"),
-            "registered_mcp_tools": list(MCP_TOOL_REGISTRY.keys()),
-        }
-    except Exception as exc:
-        return {
-            "installed": False,
-            "sdk": "strands-agents",
-            "error": str(exc),
-            "registered_mcp_tools": list(MCP_TOOL_REGISTRY.keys()),
-        }
+def get_orchestrator_status() -> dict[str, Any]:
+    """Return zero-AWS LangGraph + FastMCP orchestrator status."""
+    return {
+        "installed": True,
+        "zero_aws": True,
+        "sdk": "langgraph+fastmcp",
+        "version": "2.0",
+        "mcp_tools_count": len(MCP_TOOL_REGISTRY),
+        "registered_mcp_tools": list(MCP_TOOL_REGISTRY.keys()),
+    }
 
 
 async def emit_agent_handoff(
@@ -33,12 +25,12 @@ async def emit_agent_handoff(
     message: str,
     domino_id: Optional[str] = None,
     node_ids: Optional[list[str]] = None,
-    model_tier: str = "strands:a2a-handoff",
+    model_tier: str = "ragforge:a2a-handoff",
 ) -> None:
-    """Emit structured Agent-to-Agent handoff telemetry rendered in Developer X-Ray Mode."""
+    """Emit structured Agent-to-Agent handoff telemetry rendered in Demo & Telemetry Drawer."""
     await event_bus.publish(
         agent_name=f"{from_agent} -> {to_agent}",
-        tool_used="AWS Strands A2A Handoff",
+        tool_used="Multi-Agent A2A Handoff",
         detail=message,
         severity=Severity.INFO,
         node_ids=node_ids or [],

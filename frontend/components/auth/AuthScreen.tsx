@@ -24,6 +24,7 @@ import { apiPost } from "@/lib/api";
 import {
   ALLERGEN_CHIPS,
   AuthProfile,
+  BLOOD_GROUPS,
   CaregiverEntry,
   CONDITION_CHIPS,
   FamilyMember,
@@ -46,6 +47,7 @@ function makeMember(
     name: "",
     age: role === "elder" ? 68 : 8,
     gender: role === "elder" ? "Female" : "Male",
+    blood_group: "O+",
     city: baseCity,
     state: baseState,
     allergens: [],
@@ -282,7 +284,7 @@ export function AuthScreen() {
             KutumbOS
           </h1>
           <p className="mt-1.5 text-xs font-medium text-slate-400">
-            Privacy-First Multi-Agent AI Family Operating System · AWS Bedrock + Edge Vision
+            Privacy-First Multi-Agent Indian Family OS · Hybrid Qdrant RAG + Gemini 4 Hydrogen
           </p>
         </div>
 
@@ -621,7 +623,7 @@ export function AuthScreen() {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                         <input
                           value={m.name}
                           onChange={(e) => updateMember(role, idx, { name: e.target.value })}
@@ -646,6 +648,18 @@ export function AuthScreen() {
                         >
                           <option value="Female">Female</option>
                           <option value="Male">Male</option>
+                        </select>
+                        <select
+                          value={m.blood_group || "O+"}
+                          onChange={(e) => updateMember(role, idx, { blood_group: e.target.value })}
+                          aria-label="Blood Group"
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none"
+                        >
+                          {BLOOD_GROUPS.map((bg) => (
+                            <option key={bg} value={bg}>
+                              Blood: {bg}
+                            </option>
+                          ))}
                         </select>
                       </div>
 
@@ -808,6 +822,7 @@ export function AuthScreen() {
                             <option value="Cook">Cook</option>
                             <option value="School Van / Driver">School Van / Driver</option>
                             <option value="Backup Neighbor">Backup Neighbor</option>
+                            <option value="Family Doctor">Family Doctor</option>
                           </select>
                           <input
                             value={cg.phone}

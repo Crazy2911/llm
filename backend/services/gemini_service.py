@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any, Optional
 
 import numpy as np
@@ -23,18 +24,31 @@ class GeminiService:
 
     def __init__(self) -> None:
         self._client = None
+        self._cooldown_until: float = 0.0
 
     @property
     def is_configured(self) -> bool:
         return bool((settings.gemini_api_key or "").strip())
 
+    def _in_cooldown(self) -> bool:
+        return time.monotonic() < self._cooldown_until
+
+    def _trip_cooldown_if_unavailable(self, exc: Exception) -> None:
+        msg = str(exc)
+        if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            self._cooldown_until = time.monotonic() + 45.0
+
     def _get_client(self):
-        if not self.is_configured:
+        if not self.is_configured or self._in_cooldown():
             return None
         if self._client is None:
             from google import genai
+            from google.genai import types
 
-            self._client = genai.Client(api_key=settings.gemini_api_key.strip())
+            self._client = genai.Client(
+                api_key=settings.gemini_api_key.strip(),
+                http_options=types.HttpOptions(timeout=10_000),
+            )
         return self._client
 
     @staticmethod
@@ -104,8 +118,9 @@ class GeminiService:
             return {"text": text, "sources": sources, "model": settings.gemini_model}
 
         try:
-            return await asyncio.to_thread(_call)
+            return await asyncio.wait_for(asyncio.to_thread(_call), timeout=12.0)
         except Exception as exc:
+            self._trip_cooldown_if_unavailable(exc)
             logger.warning("Gemini generate_text failed (%s): %s", type(exc).__name__, exc)
             return None
 
@@ -148,8 +163,9 @@ class GeminiService:
             return parsed if isinstance(parsed, dict) else None
 
         try:
-            return await asyncio.to_thread(_call)
+            return await asyncio.wait_for(asyncio.to_thread(_call), timeout=12.0)
         except Exception as exc:
+            self._trip_cooldown_if_unavailable(exc)
             logger.warning("Gemini analyze_multimodal_json failed (%s): %s", type(exc).__name__, exc)
             return None
 

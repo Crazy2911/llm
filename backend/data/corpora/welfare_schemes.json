@@ -5,7 +5,7 @@
     "section": "Universal Senior Citizen Cashless Health Coverage",
     "effective_date": "2024-10-29",
     "state": "All India",
-    "corpus_type": "welfare_scheme",
+    "corpus_type": "govt_schemes",
     "text": "Ayushman Bharat PM-JAY Vaya Vandana Card provides universal Rs 5,00,000 per year cashless hospitalization cover for ALL Indian citizens aged 70 years and above irrespective of family income or socio-economic status. Covers 1,949+ secondary and tertiary packages (cardiology, nephrology, ICU, diagnostics) with zero waiting period for pre-existing diabetes, hypertension, or asthma. Enroll online via Aadhaar e-KYC at beneficiary.nha.gov.in."
   },
   {
@@ -14,7 +14,7 @@
     "section": "AP State Health Cover & Senior Citizen Pension",
     "effective_date": "2025-02-01",
     "state": "Andhra Pradesh",
-    "corpus_type": "welfare_scheme",
+    "corpus_type": "govt_schemes",
     "text": "Andhra Pradesh State Schemes: (1) Dr. NTR Vaidya Seva (Aarogyasri) offers up to Rs 25,00,000/year free cashless tertiary care for eligible AP resident households (annual income <= Rs 5 lakh) at empanelled network hospitals (portal: drntrvaidyaseva.ap.gov.in). (2) NTR Bharosa Senior Citizen Pension provides Rs 4,000/month direct doorstep pension for eligible AP residents aged 60+ (apply at Grama/Ward Sachivalayam with Aadhaar & Rice Card). (3) Talliki Vandanam provides Rs 15,000/year educational assistance per school-going child (Classes 1-12) to eligible AP mothers."
   },
   {
@@ -23,8 +23,8 @@
     "section": "Central Family Financial & Student Support Circulars",
     "effective_date": "2025-01-10",
     "state": "All India",
-    "corpus_type": "welfare_scheme",
-    "text": "Central Schemes: (1) Senior Citizen Savings Scheme (SCSS): Citizens aged 60+ can deposit up to Rs 30,00,000 at 8.2% p.a. quarterly sovereign interest with Section 80C tax benefit via India Post or PSU banks. (2) PM-KISAN Samman Nidhi: Rs 6,000/year in three Rs 2,000 DBT installments to eligible landholding farmer families (pmkisan.gov.in). (3) National Scholarship Portal (NSP): Pre-Matric & Merit-cum-Means scholarships for school students (ages 5-18) at scholarships.gov.in."
+    "corpus_type": "govt_schemes",
+    "text": "Central Schemes: (1) Senior Citizen Savings Scheme (SCSS): Citizens aged 60+ can deposit up to Rs 30,00,000 at 8.2% p.a. quarterly sovereign interest with Section 80C tax benefit via India Post or PSU banks. (2) PM-KISAN Samman Nidhi: Rs 6,000/year in three Rs 2,000 DBT installments to eligible farmer families (pmkisan.gov.in). (3) Sukanya Samriddhi Yojana (SSY): High-interest 8.2% tax-free savings for girl children under age 10. (4) PM Bhartiya Janaushadhi Pariyojana (PM Jan Aushadhi): 50-80% cheaper quality generic medicines (Furosemide, Metformin, Telmisartan, Amlodipine) at Janaushadhi Kendras. (5) National Scholarship Portal (NSP): Pre-Matric & Merit-cum-Means scholarships (ages 5-18) at scholarships.gov.in."
   },
   {
     "doc_name": "State Welfare Compendium: Karnataka, Telangana, Tamil Nadu & Maharashtra",
@@ -32,7 +32,7 @@
     "section": "Multi-State Senior & Family Eligibility Circulars",
     "effective_date": "2025-03-01",
     "state": "Karnataka, Telangana, Tamil Nadu, Maharashtra",
-    "corpus_type": "welfare_scheme",
-    "text": "Karnataka: Sandhya Suraksha Yojana (Rs 1,200/month for seniors aged 65+ in KA via Seva Sindhu) and Ayushman Bharat Arogya Karnataka (Rs 5 lakh health cover). Telangana: Aasara / Cheyutha Senior Citizen Pension (age 57+ in Telangana) and Rajiv Aarogyasri (Rs 10 lakh cover). Tamil Nadu: CM Comprehensive Health Insurance Scheme (CMCHIS, Rs 5 lakh cover) and TN Old Age Pension (age 60+). Maharashtra: Mahatma Jyotirao Phule Jan Arogya Yojana (MJPJAY, Rs 5 lakh universal health cover) and Shravanbal Seva Rajya Nivruttivetan Yojana (age 65+)."
+    "corpus_type": "govt_schemes",
+    "text": "Karnataka: Gruha Jyothi (free 200 units domestic electricity for eligible households), Shakti (free non-AC state bus travel for Karnataka women), Yeshasvini Health Scheme, Sandhya Suraksha Yojana (Rs 1,200/month for seniors aged 65+ in KA via Seva Sindhu), and Ayushman Bharat Arogya Karnataka (Rs 5 lakh health cover). Telangana: Aasara / Cheyutha Senior Citizen Pension (age 57+ in Telangana) and Rajiv Aarogyasri TS (Rs 10 lakh cover). Tamil Nadu: CM Comprehensive Health Insurance Scheme (CMCHIS, Rs 5 lakh cover) and TN Old Age Pension (age 60+). Maharashtra: Mahatma Jyotirao Phule Jan Arogya Yojana (MJPJAY, Rs 5 lakh universal health cover) and Shravanbal Seva Rajya Nivruttivetan Yojana (age 65+)."
   }
 ]

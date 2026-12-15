@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,41 +10,33 @@ from app.events import event_bus
 from app.graph.seed import app_state, seed_initial_state
 from app.graph.vector_rag import crag_retrieve_and_grade
 from app.main import app
-from app.providers.aws.bedrock import AwsStabilityImageProvider, select_bedrock_model
-from app.providers.aws.polly import AwsPollyTTSProvider
 from app.providers.guardrails import enforce_guardrail, evaluate_policy_guard_sync
-from app.providers.local.io_providers import LocalBlobProvider
 from mcp_server import MCP_TOOL_REGISTRY, invoke_mcp_tool
+from services.tts_service import EDGE_VOICE_MAP, edge_tts_service
 
 
-def test_no_retired_bedrock_models_remain(monkeypatch):
-    """Confirm zero references to retired nova-canvas or claude-3-5-sonnet remain in runtime/config files."""
+def test_zero_aws_and_zero_retired_bedrock_models():
+    """Confirm zero boto3/AWS imports and zero retired Bedrock model references remain."""
     files_to_check = [
         REPO_ROOT / ".env.example",
-        REPO_ROOT / "docs" / "iam_policy.json",
         *list((BACKEND_ROOT / "app").rglob("*.py")),
+        *list((BACKEND_ROOT / "agents").rglob("*.py")),
+        *list((BACKEND_ROOT / "rag").rglob("*.py")),
+        *list((BACKEND_ROOT / "services").rglob("*.py")),
+        *list((BACKEND_ROOT / "db").rglob("*.py")),
     ]
     for path in files_to_check:
-        text = path.read_text(encoding="utf-8")
-        assert "nova-canvas" not in text.lower(), f"Retired nova-canvas found in {path}"
-        assert "claude-3-5-sonnet" not in text.lower(), f"Retired claude-3-5-sonnet found in {path}"
+        text = path.read_text(encoding="utf-8").lower()
+        assert "nova-canvas" not in text, f"Retired nova-canvas found in {path}"
+        assert "nova-reel" not in text, f"Retired nova-reel found in {path}"
+        assert "claude-3-5-sonnet" not in text, f"Retired claude-3-5-sonnet found in {path}"
+        assert "import boto3" not in text, f"AWS boto3 import found in {path}"
+        assert "from app.providers.aws" not in text, f"Deleted AWS provider import found in {path}"
 
-    fast_p, fast_s = select_bedrock_model("fast")
-    assert fast_p == "amazon.nova-lite-v1:0"
-    assert fast_s == "amazon.nova-micro-v1:0"
-
-    # Verify region-aware Nova Pro auto-selection (us-west-2 / eu- / ap-)
-    monkeypatch.setattr(settings, "aws_bedrock_region", "us-west-2")
-    assert select_bedrock_model("deep") == ("us.amazon.nova-pro-v1:0", "anthropic.claude-sonnet-4-6")
-    monkeypatch.setattr(settings, "aws_bedrock_region", "eu-west-1")
-    assert select_bedrock_model("deep") == ("eu.amazon.nova-pro-v1:0", "anthropic.claude-sonnet-4-6")
-    monkeypatch.setattr(settings, "aws_bedrock_region", "ap-south-1")
-    assert select_bedrock_model("deep") == ("apac.amazon.nova-pro-v1:0", "anthropic.claude-sonnet-4-6")
-
-    assert settings.bedrock_image_model_id == "stability.stable-image-core-v1:1"
-    assert settings.bedrock_embed_model_id == "amazon.titan-embed-text-v2:0"
-    assert settings.bedrock_rerank_model_id == "cohere.rerank-v3-5:0"
-    assert AwsStabilityImageProvider is not None
+    assert settings.gemini_model == "gemini-4-hydrogen"
+    assert settings.gemini_embed_model == "gemini-embedding-001"
+    assert settings.groq_whisper_model == "whisper-large-v3-turbo"
+    assert settings.groq_llm_model == "llama-3.3-70b-versatile"
 
 
 @pytest.mark.asyncio
@@ -64,7 +55,7 @@ async def test_vector_graphrag_reranker_and_crag_abstain():
     assert len(res["results"]) == 3
     assert res["top_score"] >= settings.crag_score_threshold
     assert any("Reranker" in e.tool_used for e in event_bus.history)
-    assert any("Vector GraphRAG" in e.tool_used or "Titan-Embed-v2" in e.tool_used for e in event_bus.history)
+    assert any("Vector GraphRAG" in e.tool_used or "Gemini-Embed" in e.tool_used for e in event_bus.history)
     # Confirm span telemetry populated
     assert all(e.trace_id for e in event_bus.history)
     assert all(e.model_tier for e in event_bus.history)
@@ -91,13 +82,11 @@ async def test_guardrail_blocks_autonomous_diagnosis_and_passes_safe():
     assert any("Guardrail PASS: Non-Diagnostic & Grounded" in e.tool_used for e in event_bus.history)
 
 
-@pytest.mark.asyncio
-async def test_telugu_polly_clean_fallback():
-    polly = AwsPollyTTSProvider(blob_provider=LocalBlobProvider())
-    event_bus.clear()
-    url = await polly.synthesize("నమస్కారం అమ్మా!", language="te-IN")
-    assert url is None  # Cleanly routed to Browser Web Speech with zero error!
-    assert any("te-IN" in e.tool_used for e in event_bus.history)
+def test_telugu_hindi_english_edgetts_voice_map():
+    assert EDGE_VOICE_MAP["te-IN"] == "te-IN-ShrutiNeural"
+    assert EDGE_VOICE_MAP["hi-IN"] == "hi-IN-SwaraNeural"
+    assert EDGE_VOICE_MAP["en-IN"] == "en-IN-NeerjaNeural"
+    assert edge_tts_service is not None
 
 
 @pytest.mark.asyncio
@@ -167,9 +156,10 @@ async def test_pdf_downloads_and_india_safe_alert_channels(monkeypatch):
     assert pdf_resp.content.startswith(b"%PDF-")
     assert len(pdf_resp.content) > 1200
 
-    # 2. Verify India-safe SNS Email / Telegram / Local fallback config
+    # 2. Verify India-safe Resend / Telegram / Local fallback config
     from app.providers.local.io_providers import LocalNotifyProvider
 
+    monkeypatch.setattr(settings, "resend_api_key", "")
     monkeypatch.setattr(settings, "telegram_bot_token", "")
     monkeypatch.setattr(settings, "telegram_chat_id", "")
     local_res = await LocalNotifyProvider().send_red_alert("Test", "Body", ["rahul@example.com"])

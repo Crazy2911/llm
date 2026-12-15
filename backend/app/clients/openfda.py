@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -60,28 +61,31 @@ async def lookup_drug_label(generic_salt: str) -> tuple[dict[str, Any], str]:
     url = "https://api.fda.gov/drug/label.json"
     params = {"search": f'openfda.generic_name:"{key}"', "limit": 1}
     try:
-        async with httpx.AsyncClient(timeout=settings.external_api_timeout_sec) as client:
-            resp = await client.get(url, params=params)
-            if resp.status_code == 200:
-                data = resp.json()
-                results = data.get("results", [])
-                if results:
-                    r = results[0]
-                    openfda = r.get("openfda", {})
-                    boxed = _clean_clinical_snippet((r.get("boxed_warning") or [""])[0])
-                    warns = _clean_clinical_snippet((r.get("warnings") or r.get("warnings_and_cautions") or [""])[0])
-                    inter = _clean_clinical_snippet((r.get("drug_interactions") or [""])[0])
-                    return (
-                        {
-                            "generic_name": (openfda.get("generic_name") or [generic_salt.upper()])[0],
-                            "brand_names": openfda.get("brand_name", [])[:5],
-                            "pharmacologic_class": (openfda.get("pharm_class_epc") or ["Prescription Drug"])[0],
-                            "boxed_warning": boxed,
-                            "warnings": warns or "Monitor blood pressure, electrolytes, and renal function closely with prescribing physician.",
-                            "drug_interactions": inter,
-                        },
-                        "openFDA Live API",
-                    )
+        async def _poll():
+            async with httpx.AsyncClient(timeout=settings.external_api_timeout_sec) as client:
+                return await client.get(url, params=params)
+
+        resp = await asyncio.wait_for(_poll(), timeout=min(float(settings.external_api_timeout_sec), 3.5))
+        if resp.status_code == 200:
+            data = resp.json()
+            results = data.get("results", [])
+            if results:
+                r = results[0]
+                openfda = r.get("openfda", {})
+                boxed = _clean_clinical_snippet((r.get("boxed_warning") or [""])[0])
+                warns = _clean_clinical_snippet((r.get("warnings") or r.get("warnings_and_cautions") or [""])[0])
+                inter = _clean_clinical_snippet((r.get("drug_interactions") or [""])[0])
+                return (
+                    {
+                        "generic_name": (openfda.get("generic_name") or [generic_salt.upper()])[0],
+                        "brand_names": openfda.get("brand_name", [])[:5],
+                        "pharmacologic_class": (openfda.get("pharm_class_epc") or ["Prescription Drug"])[0],
+                        "boxed_warning": boxed,
+                        "warnings": warns or "Monitor blood pressure, electrolytes, and renal function closely with prescribing physician.",
+                        "drug_interactions": inter,
+                    },
+                    "openFDA Live API",
+                )
     except Exception:
         pass
 

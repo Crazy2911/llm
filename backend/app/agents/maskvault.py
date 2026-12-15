@@ -15,6 +15,7 @@ CUSTOM_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("AADHAAR_IN", re.compile(r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b(?!-\d{2})")),
     ("PAN_IN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
     ("MEDICAL_ID", re.compile(r"\b(?:MRN|UHID|PID)[ -]?[A-Z0-9]{2,6}[ -]?\d{4,8}\b", re.I)),
+    ("BANK_ACCOUNT", re.compile(r"\b(?:Bank\s+Account|A/C|Acct|Account(?:\s*No\.?)?)[:\s#-]*\d{9,18}\b", re.I)),
     ("PHONE_NUMBER", re.compile(r"(?:\+91[ -]?)?[6-9]\d{4}[ -]?\d{5}\b")),
     ("EMAIL_ADDRESS", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
 ]

@@ -63,22 +63,19 @@ class KathaPulseAgent(BaseAgent):
             f"gently mentioning: {'; '.join(warns) or 'staying hydrated'}, and inviting her to share a short story for 7-year-old Aarav."
         )
 
-        async def _aws_llm() -> str:
-            if providers.aws_llm:
-                return await providers.aws_llm.generate_text(prompt, context=ctx)
-            raise RuntimeError("AWS Bedrock not configured")
+        from services.gemini_service import gemini_service
+        from services.supabase_service import supabase_service
+        from services.tts_service import edge_tts_service
 
-        async def _local_llm() -> str:
-            return await providers.llm.generate_text(prompt, context=ctx)
-
-        script, llm_tool = await with_fallback(
-            _aws_llm,
-            _local_llm,
-            agent_name=self.name,
-            primary_tool="AWS Bedrock (Nova Pro / Claude Sonnet 4.6)",
-            fallback_tool="Local LLM-Fallback",
-            domino_id=domino_id,
-        )
+        script = ""
+        llm_tool = "Local Vernacular Template"
+        if gemini_service.is_configured:
+            gem = await gemini_service.generate_text(prompt=prompt, temperature=0.3)
+            if gem and gem.get("text"):
+                script = gem["text"]
+                llm_tool = f"Google Gemini ({settings.gemini_model})"
+        if not script:
+            script = await providers.llm.generate_text(prompt, context=ctx)
 
         # Enforce Safety & Non-Diagnostic Grounding Guardrail
         verdict = await enforce_guardrail(
@@ -86,43 +83,25 @@ class KathaPulseAgent(BaseAgent):
             agent_name=self.name,
             context_snippets=warns + ["Savitri Amma", "Aarav", "KathaPulse", "hydration"],
             domino_id=domino_id,
-            model_tier="deep:nova-pro" if "Bedrock" in llm_tool else "local-template",
+            model_tier="gemini-4-hydrogen" if "Gemini" in llm_tool else "local-template",
         )
         script = verdict.sanitized_text
 
-        # Build multilingual subtitles via Amazon Translate (USE_AWS=true) or local vernacular fallback
-        from app.providers.aws.translate import translate_provider
-
         en_script = await providers.llm.generate_text(prompt, context={**ctx, "language": "en-IN"})
-        hi_fallback = await providers.llm.generate_text(prompt, context={**ctx, "language": "hi-IN"})
-        te_fallback = await providers.llm.generate_text(prompt, context={**ctx, "language": "te-IN"})
-        hi_text, tr_tool = await translate_provider.translate(en_script, "hi-IN")
-        te_text, _ = await translate_provider.translate(en_script, "te-IN")
-        tr_is_live = tr_tool != "Local Vernacular Fallback" and tr_tool != "No-Op"
-        subtitles = {
-            "en-IN": en_script,
-            "hi-IN": hi_text if tr_is_live else hi_fallback,
-            "te-IN": te_text if tr_is_live else te_fallback,
-        }
+        hi_script = await providers.llm.generate_text(prompt, context={**ctx, "language": "hi-IN"})
+        te_script = await providers.llm.generate_text(prompt, context={**ctx, "language": "te-IN"})
+        subtitles = {"en-IN": en_script, "hi-IN": hi_script, "te-IN": te_script}
         subtitles[language] = script
 
-        # Synthesize warm voice (AWS Polly when USE_AWS=true; Browser WebSpeech locally)
-        async def _aws_tts() -> Optional[str]:
-            if providers.aws_tts:
-                return await providers.aws_tts.synthesize(script, language=language, filename_prefix="amma_call")
-            raise RuntimeError("AWS Polly not configured")
-
-        async def _local_tts() -> Optional[str]:
-            return await providers.tts.synthesize(script, language=language, filename_prefix="amma_call")
-
-        audio_url, tts_tool = await with_fallback(
-            _aws_tts,
-            _local_tts,
-            agent_name=self.name,
-            primary_tool="AWS Polly",
-            fallback_tool="Browser WebSpeech",
-            domino_id=domino_id,
-        )
+        # Synthesize warm Indic voice via Edge-TTS (zero AWS Polly!)
+        audio_url: Optional[str] = None
+        tts_tool = "Browser WebSpeech"
+        mp3_bytes = await edge_tts_service.synthesize_mp3(script, language=language)
+        if mp3_bytes:
+            audio_url = await supabase_service.upload_media(
+                f"tts/amma_call_{uuid.uuid4().hex[:8]}.mp3", mp3_bytes, "audio/mpeg"
+            )
+            tts_tool = f"Edge-TTS ({edge_tts_service.resolve_voice(language)})"
 
         # Update Amma's Phone live state
         app_state.amma_phone.ringing = True
@@ -199,22 +178,22 @@ class KathaPulseAgent(BaseAgent):
                 }
             )
 
-        if settings.use_aws and providers.aws_llm and len(cleaned_tx) >= 12:
+        from services.gemini_service import gemini_service
+
+        if gemini_service.is_configured and len(cleaned_tx) >= 12:
             try:
-                raw = await providers.aws_llm.generate_text(
+                data = await gemini_service.analyze_multimodal_json(
                     prompt=(
-                        f"You are illustrating a bedtime story narrated by a grandmother for her 7-year-old grandson.\n"
+                        f"You are illustrating a bedtime story narrated by a grandmother for her grandchild.\n"
                         f"Transcript: {cleaned_tx[:1600]}\n\n"
                         f"Return ONLY strict JSON with schema:\n"
                         f'{{"title":"short warm 3-6 word title based strictly on transcript",'
                         f'"scenes":[{{"caption":"short story caption","prompt":"vivid watercolor Pixar illustration prompt with no text"}}]}} '
                         f"with exactly {scene_count} scenes."
                     ),
-                    context={"agent_name": self.name, "tier": "deep"},
+                    temperature=0.3,
                 )
-                m = re.search(r"\{.*\}", raw, re.S)
-                if m:
-                    data = json.loads(m.group(0))
+                if isinstance(data, dict):
                     ai_title = str(data.get("title", "")).strip()
                     ai_scenes = data.get("scenes", [])
                     if need_title and ai_title:

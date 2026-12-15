@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.events import event_bus
 from app.graph.seed import seed_initial_state
-from app.routers import agents, auth, dominoes, events, family, graph, media, rag, system, voice
+from app.routers import agents, auth, dominoes, events, family, graph, media, rag, system, v2_modules, voice
+from agents.smritiguard import smritiguard_agent
 from rag.engine import rag_engine
 from app.schemas import Severity
 
@@ -17,12 +18,12 @@ from app.schemas import Severity
 async def lifespan(_app: FastAPI):
     await seed_initial_state()
     await rag_engine.ensure_bootstrapped()
+    await smritiguard_agent.ensure_demo_memory_vault_indexed()
     await event_bus.publish(
         agent_name="KutumbOS Kernel",
-        tool_used="AWS Strands + NetworkX + LangGraph Runtime",
+        tool_used="Qdrant + BM25 + FlashRank + LangGraph Runtime",
         detail=(
-            f"KutumbOS online (USE_AWS={settings.use_aws}). Seeded 5-month longitudinal history for "
-            f"Savitri Devi (72), Aarav (7), and Rahul (34)."
+            "KutumbOS v2 online (Zero-AWS $0/mo Free-Frontier Stack). Seeded 5-month longitudinal history & 9 RAG corpora."
         ),
         severity=Severity.GREEN,
         node_ids=["grandparent_savitri", "child_aarav", "caregiver_rahul"],
@@ -62,6 +63,7 @@ app.include_router(media.router)
 app.include_router(system.router)
 app.include_router(voice.router)
 app.include_router(rag.router)
+app.include_router(v2_modules.router)
 
 
 @app.get("/.well-known/agent.json", tags=["a2a"])

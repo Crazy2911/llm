@@ -34,6 +34,7 @@ class PipelineTrace(BaseModel):
 
 
 class GroundedRAGResponse(BaseModel):
+    answer_markdown: str = ""
     answer_sentences: list[AnswerSentence] = Field(default_factory=list)
     sources: list[SourceCitation] = Field(default_factory=list)
     pipeline_trace: PipelineTrace = Field(default_factory=PipelineTrace)

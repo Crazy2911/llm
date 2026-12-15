@@ -163,6 +163,14 @@ class VayuDisasterAgent(BaseAgent):
                 dispatch_sns=False,
             )
 
+        from rag.engine import rag_engine
+
+        env_rag = await rag_engine.query(
+            f"Heat exhaustion hydration electrolytes and PM2.5 indoor air precautions for seniors at {parent_wx['temperature_c']}C and AQI {parent_wx['us_aqi']}",
+            family_id="public",
+            corpus_types=["first_aid", "nutrition_icmr"],
+        )
+
         status = {
             "parent_location": parent_wx,
             "engineer_location": eng_wx,
@@ -170,6 +178,7 @@ class VayuDisasterAgent(BaseAgent):
             "personalized_risks": personalized_risks,
             "evacuation_checklist": evacuation_checklist,
             "stage_override_active": stage_override_active,
+            "rag_grounding": env_rag.model_dump(),
         }
         app_state.last_vayu_status = status
         return status

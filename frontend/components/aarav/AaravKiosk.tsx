@@ -2,13 +2,14 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { Dumbbell, Film, Heart, Loader2, Mic, Moon, Play, Sparkles, Volume2, X } from "lucide-react";
+import { BookOpen, Dumbbell, Film, GraduationCap, Heart, Loader2, Mic, Moon, Play, Sparkles, Volume2, X } from "lucide-react";
 import { apiPost, mediaUrl } from "@/lib/api";
 import { getAuthProfile, hydrateTokenFromQuery, type AuthProfile } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { useEventStream } from "@/lib/useEventStream";
 import { attachGlobalVoiceNavGuards, speakBrowserText, stopAllVoice } from "@/lib/tts";
 import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
+import { StudyBuddyTab } from "@/components/aarav/StudyBuddyTab";
 
 const VisionGuardPanel = dynamic(() => import("@/components/agents/VisionGuardPanel"), {
   ssr: false,
@@ -22,6 +23,7 @@ export function AaravKiosk() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
 
   const [activeMovieBook, setActiveMovieBook] = useState<any | null>(null);
+  const [kidsTab, setKidsTab] = useState<"stories" | "study">("stories");
   const [kidsFitOpen, setKidsFitOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [renderingId, setRenderingId] = useState<string | null>(null);
@@ -190,27 +192,68 @@ export function AaravKiosk() {
             </div>
           </div>
 
-          <button
-            onClick={() => {
-              setActiveMovieBook(null);
-              setKidsFitOpen(!kidsFitOpen);
-              if (!kidsFitOpen) {
-                speakBrowserText("Yay! Let's stretch and exercise together!", "en-IN");
-              }
-            }}
-            data-testid="aarav-kidsfit-btn"
-            className={`flex items-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-extrabold shadow-md transition ${
-              kidsFitOpen
-                ? "bg-[#2E7D5B] text-white"
-                : "bg-[#FEF3C7] text-[#B45309] hover:bg-[#FDE68A]"
-            }`}
-          >
-            <Dumbbell className="h-5 w-5" />
-            {kidsFitOpen ? "Back to Stories" : "KidsFit Play!"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-2xl bg-[#FAF8F5] p-1 border border-[#F3E2B8]">
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllMediaHere();
+                  setKidsFitOpen(false);
+                  setKidsTab("stories");
+                }}
+                data-testid="aarav-tab-stories"
+                className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black transition ${
+                  kidsTab === "stories" && !kidsFitOpen
+                    ? "bg-[#D97706] text-white shadow-sm"
+                    : "text-[#57534E] hover:text-[#1F2937]"
+                }`}
+              >
+                <BookOpen className="h-4 w-4" />
+                Bedtime Stories
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllMediaHere();
+                  setActiveMovieBook(null);
+                  setKidsFitOpen(false);
+                  setKidsTab("study");
+                }}
+                data-testid="aarav-tab-studybuddy"
+                className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black transition ${
+                  kidsTab === "study" && !kidsFitOpen
+                    ? "bg-[#2E7D5B] text-white shadow-sm"
+                    : "text-[#57534E] hover:text-[#1F2937]"
+                }`}
+              >
+                <GraduationCap className="h-4 w-4" />
+                StudyBuddy Tutor
+              </button>
+            </div>
+
+            <button
+              onClick={() => {
+                stopAllMediaHere();
+                setActiveMovieBook(null);
+                setKidsFitOpen(!kidsFitOpen);
+                if (!kidsFitOpen) {
+                  speakBrowserText("Yay! Let's stretch and exercise together!", "en-IN");
+                }
+              }}
+              data-testid="aarav-kidsfit-btn"
+              className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold shadow-sm transition ${
+                kidsFitOpen
+                  ? "bg-[#2E7D5B] text-white"
+                  : "bg-[#FEF3C7] text-[#B45309] hover:bg-[#FDE68A]"
+              }`}
+            >
+              <Dumbbell className="h-4 w-4" />
+              {kidsFitOpen ? "Back to Stories" : "KidsFit Play!"}
+            </button>
+          </div>
         </header>
 
-        {/* KidsFit Exercise View */}
+        {/* KidsFit Exercise View OR StudyBuddy Tutor OR Bedtime Stories */}
         {kidsFitOpen ? (
           <section className="warm-card rounded-3xl bg-[#0F172A] p-5 text-white">
             <div className="mb-3 flex items-center justify-between">
@@ -227,6 +270,8 @@ export function AaravKiosk() {
             </div>
             <VisionGuardPanel />
           </section>
+        ) : kidsTab === "study" ? (
+          <StudyBuddyTab />
         ) : (
           <>
             {/* Active Bedtime Movie Cinema Player */}

@@ -29,6 +29,7 @@ import {
 } from "@/lib/tts";
 import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
 import { GroundedAnswer, GroundedRAGPayload } from "@/components/rag/GroundedAnswer";
+import { SmritiGuardAmmaHelper } from "@/components/smritiguard/SmritiGuardAmmaHelper";
 
 const GREETINGS: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
   "en-IN":
@@ -684,6 +685,9 @@ export function AmmaKiosk() {
             );
           })}
         </div>
+
+        {/* SmritiGuard Calm "Who / Where / What Next?" Memory Anchor Photo Cards */}
+        <SmritiGuardAmmaHelper language={lang} onSpokenUpdate={setSpokenText} />
       </div>
     </div>
   );

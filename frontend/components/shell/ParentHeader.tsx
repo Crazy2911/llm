@@ -3,18 +3,21 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Download, Film, HeartHandshake, Loader2, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
+import { ChevronDown, Download, Film, HeartHandshake, HeartPulse, Loader2, LogOut, PhoneCall, QrCode, Smartphone, Zap } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { AuthProfile, clearAuthSession, getAuthProfile, hydrateTokenFromQuery } from "@/lib/auth";
 import { useKutumbStore } from "@/lib/store";
 import { stopAllVoice } from "@/lib/tts";
 import { PairDevicesModal } from "@/components/consumer/PairDevicesModal";
+import { EmergencyICEModal } from "@/components/safety/EmergencyICEModal";
 
 export function ParentHeader() {
   const router = useRouter();
   const xrayMode = useKutumbStore((s) => s.xrayMode);
   const setXrayMode = useKutumbStore((s) => s.setXrayMode);
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
   const [pairOpen, setPairOpen] = useState(false);
+  const [iceOpen, setIceOpen] = useState(false);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
   const [exportingDossier, setExportingDossier] = useState(false);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
@@ -137,8 +140,17 @@ export function ParentHeader() {
             </div>
           </Link>
 
-          {/* Right Controls: Pair Devices (QR), Subtle Device Preview, Developer X-Ray Mode */}
+          {/* Right Controls: Emergency ICE, Export Dossier, Pair Devices (QR), Device Preview, Demo & Telemetry */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setIceOpen(true)}
+              data-testid="header-emergency-ice-btn"
+              className="flex items-center gap-1.5 rounded-full bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#B91C1C]"
+            >
+              <HeartPulse className="h-3.5 w-3.5" />
+              Emergency ICE
+            </button>
+
             <button
               onClick={handleExportDossierPdf}
               disabled={exportingDossier}
@@ -225,6 +237,12 @@ export function ParentHeader() {
       </header>
 
       <PairDevicesModal open={pairOpen} onClose={() => setPairOpen(false)} />
+      <EmergencyICEModal
+        open={iceOpen}
+        onClose={() => setIceOpen(false)}
+        members={Array.isArray(familyOverview?.members) ? familyOverview.members : profile?.members || []}
+        isDemo={familyOverview?.is_demo !== false}
+      />
     </>
   );
 }

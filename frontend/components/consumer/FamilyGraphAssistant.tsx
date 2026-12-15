@@ -121,6 +121,16 @@ export function FamilyGraphAssistant({ isDemo, familyName }: Props) {
         </button>
       </form>
 
+      {busy && (
+        <div className="mt-4">
+          <GroundedAnswer
+            data={null}
+            loading={true}
+            streamingLabel="Searching Hybrid Qdrant + BM25 + FlashRank..."
+          />
+        </div>
+      )}
+
       {/* Grounded Cited Answers with Confidence Heatmap & Source Proof Drawer */}
       {history.length > 0 && (
         <div className="mt-4 space-y-3" data-testid="family-assistant-answers">

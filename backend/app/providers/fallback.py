@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable, TypeVar
+from typing import Awaitable, Callable, TypeVar
 
 from app.config import settings
 from app.events import event_bus
@@ -19,14 +19,8 @@ async def with_fallback(
     timeout_sec: float | None = None,
     domino_id: str | None = None,
 ) -> tuple[T, str]:
-    """
-    Execute primary (typically AWS) provider with timeout & automatic graceful degradation.
-    Returns (result, actual_tool_used).
-    """
+    """Execute primary free-frontier provider with timeout & automatic graceful degradation."""
     t = timeout_sec or settings.external_api_timeout_sec
-    if not settings.use_aws:
-        return await fallback_fn(), fallback_tool
-
     try:
         res = await asyncio.wait_for(primary_fn(), timeout=t)
         return res, primary_tool

@@ -5,7 +5,7 @@
     "section": "Duplicate Brand Salt & Elderly Dehydration Warning",
     "effective_date": "2025-04-01",
     "state": "All India",
-    "corpus_type": "drug_monograph",
+    "corpus_type": "medical_drugs",
     "text": "Generic Salt: Furosemide (Loop Diuretic). Common Indian Brands: Lasix 40mg, Frusenex 40mg, Furox. CRITICAL DUPLICATION RULE: Concurrent intake of two brand-name formulations containing Furosemide (such as home Lasix 40mg and discharge Frusenex 40mg) doubles loop-diuretic load, causing severe dehydration, hypokalemia (low potassium), acute orthostatic hypotension, and elevated postural fall risk in adults aged 65+. During extreme heatwaves (>38C), loop diuretics accelerate fluid and electrolyte loss; verify single daily brand with physician immediately."
   },
   {
@@ -14,7 +14,7 @@
     "section": "ARB Duplicate Therapy & Renal Monitoring",
     "effective_date": "2025-04-01",
     "state": "All India",
-    "corpus_type": "drug_monograph",
+    "corpus_type": "medical_drugs",
     "text": "Generic Salt: Telmisartan (Angiotensin II Receptor Blocker / ARB). Common Indian Brands: Telma 40mg, Telmikind 40mg, Tazloc 40mg. DUPLICATION & RENAL WARNING: Doubling an ARB blood-pressure medication risks severe hypotension (dizziness, syncope), hyperkalemia (elevated serum potassium), and worsening renal function in patients with mild-to-moderate CKD (eGFR < 60 mL/min). Hold duplicate Telmisartan brand and confirm single daily dose with prescribing cardiologist."
   },
   {
@@ -23,7 +23,7 @@
     "section": "Type 2 Diabetes Dosing & Renal Clearance",
     "effective_date": "2025-04-01",
     "state": "All India",
-    "corpus_type": "drug_monograph",
+    "corpus_type": "medical_drugs",
     "text": "Generic Salt: Metformin Hydrochloride (Biguanide). Common Indian Brands: Glycomet 500mg, Glyciphage 500mg, Cetaphage. Typical adult dosage: 500mg once or twice daily after meals to reduce gastrointestinal upset. Monitor eGFR annually in adults 65+; avoid duplicate Metformin brands and review dose if eGFR falls below 45 mL/min due to lactic acidosis risk."
   },
   {
@@ -32,7 +32,7 @@
     "section": "Cardiovascular Safety & GI Bleeding Watch",
     "effective_date": "2025-04-01",
     "state": "All India",
-    "corpus_type": "drug_monograph",
-    "text": "Amlodipine (Brands: Amlong 5mg, Stamlo 5mg, Amlokind 5mg): Calcium channel blocker for hypertension; monitor for pedal edema and additive blood-pressure lowering when combined with Telmisartan or Furosemide. Aspirin low-dose (Brand: Ecosprin 75mg): Antiplatelet taken once daily after lunch or breakfast; never duplicate across multiple slots or combine with over-the-counter NSAIDs (Ibuprofen/Diclofenac) without physician guidance due to GI bleeding risk."
+    "corpus_type": "medical_drugs",
+    "text": "Amlodipine (Brands: Amlong 5mg, Stamlo 5mg, Amlokind 5mg): Calcium channel blocker for hypertension; monitor for pedal edema and additive blood-pressure lowering when combined with Telmisartan or Furosemide. Aspirin low-dose (Brand: Ecosprin 75mg) & Clopidogrel (Clopilet/Deplatt 75mg): Antiplatelets—NEVER duplicate across slots; if an older adult on Aspirin or Clopidogrel falls and strikes their head, seek urgent ER evaluation due to intracranial bleeding risk. Insulin (Lantus/Mixtard): Monitor for hypoglycemia (<70 mg/dL sweating, confusion) if meals are skipped."
   }
 ]

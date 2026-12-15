@@ -6,6 +6,9 @@ backend/.venv/
 .pytest_cache/
 backend/.state/
 backend/data/qdrant/
+backend/data/kutumbos.db
+backend/data/kutumbos.db-shm
+backend/data/kutumbos.db-wal
 
 # Node / Next.js
 node_modules/

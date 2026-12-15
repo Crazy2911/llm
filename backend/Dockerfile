@@ -2,7 +2,7 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install FFmpeg (BackgroundTasks storybook cinema) + Tesseract OCR (offline $0 MaskVault PII BBox)
+# Install Tesseract OCR (offline $0 MaskVault PII BBox) + FFmpeg (BackgroundTasks cinema)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     tesseract-ocr \
@@ -13,18 +13,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
-    && python -m spacy download en_core_web_sm
+    && python -m spacy download en_core_web_sm \
+    && python -c "from flashrank import Ranker; Ranker(model_name='ms-marco-TinyBERT-L-2-v2'); print('FlashRank cache pre-warmed')"
 
 COPY . .
 
-# Default port 7860 for Hugging Face Spaces; override with -e PORT=8000 for Cloud Run / local dev
-ENV PORT=7860
+# Google Cloud Run (asia-south1 Mumbai, port 8000)
+ENV PORT=8000
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
-EXPOSE 7860 8000
+EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
-  CMD sh -c 'curl -sf http://localhost:${PORT:-7860}/health || exit 1'
+  CMD curl -sf http://localhost:8000/health || exit 1
 
-CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-7860}"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

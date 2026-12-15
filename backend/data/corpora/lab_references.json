@@ -1,0 +1,29 @@
+[
+  {
+    "doc_name": "ICMR & Clinical Biomarker Reference Ranges (2025)",
+    "page_number": 1,
+    "section": "Glycemic Control — HbA1c & Fasting Plasma Glucose",
+    "effective_date": "2025-01-15",
+    "state": "All India",
+    "corpus_type": "lab_references",
+    "text": "HbA1c Reference Ranges (ICMR-INDIAB / ADA): Normal < 5.7%; Prediabetes 5.7% to 6.4%; Diabetes >= 6.5%. Recommended glycemic control target for adults with Type 2 Diabetes is < 7.0% (or < 7.5% in frail older adults aged 70+ to avoid hypoglycemia). A chronological HbA1c rise exceeding +0.5% over 3-6 months (e.g., 6.7% -> 7.6%) indicates worsening glycemic control and warrants physician review of Metformin dosing and low-GI diet. Fasting Plasma Glucose: Normal 70-99 mg/dL; Impaired 100-125 mg/dL; Diabetes >= 126 mg/dL."
+  },
+  {
+    "doc_name": "ICMR & Clinical Biomarker Reference Ranges (2025)",
+    "page_number": 2,
+    "section": "Renal Function (Creatinine / eGFR) & Lipid Profile",
+    "effective_date": "2025-01-15",
+    "state": "All India",
+    "corpus_type": "lab_references",
+    "text": "Serum Creatinine & eGFR: Normal eGFR >= 90 mL/min/1.73m2; Mildly reduced 60-89; Stage 3a CKD 45-59 mL/min/1.73m2 (requires strict caution with ARBs like Telmisartan, loop diuretics like Furosemide, NSAIDs, and Metformin monitoring). Lipid Profile (ICMR Cardiovascular Risk Guidelines): Total Cholesterol desirable < 200 mg/dL; LDL Cholesterol optimal < 100 mg/dL (< 70 mg/dL in diabetic/cardiac patients); HDL Cholesterol >= 40 mg/dL (men) / >= 50 mg/dL (women); Triglycerides < 150 mg/dL."
+  },
+  {
+    "doc_name": "ICMR & Clinical Biomarker Reference Ranges (2025)",
+    "page_number": 3,
+    "section": "Thyroid (TSH), Vitamin D, Vitamin B12 & Hemoglobin",
+    "effective_date": "2025-01-15",
+    "state": "All India",
+    "corpus_type": "lab_references",
+    "text": "TSH (Thyroid Stimulating Hormone): Normal adult range 0.4 to 4.5 mIU/L. Vitamin D (25-OH): Deficient < 20 ng/mL; Insufficient 20-29 ng/mL; Sufficient 30-100 ng/mL. Vitamin B12: Deficient < 200 pg/mL; Borderline 200-300 pg/mL (long-term Metformin use depletes Vitamin B12 and can worsen senior fatigue or neuropathy). Hemoglobin (Hb): Normal adult women 12.0-15.5 g/dL, adult men 13.5-17.5 g/dL; values < 11.0 g/dL indicate anemia requiring clinical evaluation."
+  }
+]

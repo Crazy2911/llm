@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.graph.seed import app_state
@@ -44,6 +44,7 @@ async def rag_stats(request: Request):
 
 
 @router.post("/ingest")
+@router.post("/ingest-xray")
 async def rag_ingest_live(
     request: Request,
     file: Optional[UploadFile] = File(default=None),
@@ -120,6 +121,39 @@ async def rag_query(body: RAGQueryRequest, request: Request):
         extra_context_facts=extra_facts or None,
     )
     return res.model_dump()
+
+
+@router.post("/query-stream")
+async def rag_query_stream(body: RAGQueryRequest, request: Request):
+    """SSE streaming endpoint for <GroundedAnswer/> progressive stage & sentence rendering."""
+    import asyncio
+    import json
+
+    fam_id, _, _ = _resolve_family_id(request)
+    if not body.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    async def _gen():
+        yield f"data: {json.dumps({'type': 'stage', 'stage': 'hybrid_rrf', 'detail': 'Searching Qdrant + BM25 + FlashRank...'})}\n\n"
+        res = await rag_engine.query(
+            body.question.strip(),
+            family_id=fam_id,
+            include_public=body.include_public,
+            member_id=body.member_id,
+            state=body.state,
+            corpus_types=body.corpus_types,
+            answer_language=body.answer_language,
+        )
+        for sent in res.answer_sentences:
+            yield f"data: {json.dumps({'type': 'sentence', 'sentence': sent.model_dump()})}\n\n"
+            await asyncio.sleep(0.05)
+        yield f"data: {json.dumps({'type': 'complete', 'payload': res.model_dump()})}\n\n"
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/compare")
@@ -202,6 +236,7 @@ async def rag_evaluate_suite(request: Request):
 
 
 @router.get("/medical-graph")
+@router.get("/graph")
 async def rag_medical_knowledge_graph(request: Request):
     """
     Per-Family Medical Knowledge Graph: Member -> Condition -> Prescription -> Drug -> Conflict.

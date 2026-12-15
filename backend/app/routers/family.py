@@ -36,10 +36,8 @@ class UpdateMembersRequest(BaseModel):
 async def health():
     return {
         "status": "ok",
-        "service": "KutumbOS Backend",
-        "use_aws": settings.use_aws,
+        "service": "KutumbOS v2 Backend (Zero-AWS Free-Frontier)",
         "demo_resilience_mode": settings.demo_resilience_mode,
-        "aws_cost_estimate_usd": round(app_state.aws_cost_estimate_usd, 4),
     }
 
 
@@ -68,8 +66,6 @@ async def get_family_overview(request: Request):
             "amma_phone": iso["amma_phone"],
             "alerts_count": len(iso.get("alerts", [])),
             "storybooks_count": len(iso.get("stories", [])),
-            "use_aws": settings.use_aws,
-            "aws_cost_estimate_usd": round(app_state.aws_cost_estimate_usd, 4),
         }
 
     # Demo mode (is_demo == True or unauthenticated demo preview)
@@ -92,8 +88,6 @@ async def get_family_overview(request: Request):
         "amma_phone": app_state.amma_phone.model_dump(),
         "alerts_count": len(app_state.alerts),
         "storybooks_count": len(app_state.storybooks),
-        "use_aws": settings.use_aws,
-        "aws_cost_estimate_usd": round(app_state.aws_cost_estimate_usd, 4),
     }
 
 

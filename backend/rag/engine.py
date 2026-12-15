@@ -31,6 +31,30 @@ _STOPWORDS = {
 }
 
 
+CORPUS_ALIASES: dict[str, set[str]] = {
+    "medical_drugs": {"medical_drugs", "drug_monograph"},
+    "drug_monograph": {"medical_drugs", "drug_monograph"},
+    "govt_schemes": {"govt_schemes", "welfare_scheme"},
+    "welfare_scheme": {"govt_schemes", "welfare_scheme"},
+    "cybercrime_advisories": {"cybercrime_advisories", "cybercrime_advisory"},
+    "cybercrime_advisory": {"cybercrime_advisories", "cybercrime_advisory"},
+    "nutrition_icmr": {"nutrition_icmr", "nutrition_guideline"},
+    "nutrition_guideline": {"nutrition_icmr", "nutrition_guideline"},
+    "education": {"education", "education_sample"},
+    "education_sample": {"education", "education_sample"},
+}
+
+
+def _expand_corpus_types(corpus_types: Optional[list[str]]) -> Optional[list[str]]:
+    if not corpus_types:
+        return None
+    expanded: set[str] = set()
+    for ct in corpus_types:
+        expanded.add(ct)
+        expanded |= CORPUS_ALIASES.get(ct, set())
+    return sorted(expanded)
+
+
 def _tokenize(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9\u0900-\u097f\u0c00-\u0c7f]{2,}", (text or "").lower()) if t not in _STOPWORDS]
 
@@ -314,8 +338,10 @@ class RAGForgeEngine:
         allowed_fams = {family_id} | ({"public"} if include_public else set())
         if c_fam not in allowed_fams:
             return False
-        if corpus_types and str(chunk.get("corpus_type", "")) not in set(corpus_types):
-            return False
+        if corpus_types:
+            allowed_ct = set(_expand_corpus_types(corpus_types) or [])
+            if str(chunk.get("corpus_type", "")) not in allowed_ct:
+                return False
         if member_id and c_fam == family_id:
             c_mem = str(chunk.get("member_id", ""))
             if c_mem and c_mem != member_id:
@@ -352,8 +378,9 @@ class RAGForgeEngine:
 
         allowed_fams = [family_id] + (["public"] if include_public else [])
         must_conds = [FieldCondition(key="family_id", match=MatchAny(any=allowed_fams))]
-        if corpus_types:
-            must_conds.append(FieldCondition(key="corpus_type", match=MatchAny(any=corpus_types)))
+        expanded_ct = _expand_corpus_types(corpus_types)
+        if expanded_ct:
+            must_conds.append(FieldCondition(key="corpus_type", match=MatchAny(any=expanded_ct)))
 
         # 1. Qdrant Dense Search
         dense_ranks: dict[str, tuple[int, float]] = {}
@@ -568,7 +595,7 @@ class RAGForgeEngine:
                 if tr and tr.get("text"):
                     rewritten_en = tr["text"].strip().strip('"')
                     search_query = f"{rewritten_en} {search_query}"
-            elif groq_service.is_configured:
+            if not rewritten_en and groq_service.is_configured:
                 tr_g = await groq_service.chat_text(
                     prompt=f"Translate to concise English search query only: {search_query}",
                     temperature=0.0,
@@ -577,7 +604,7 @@ class RAGForgeEngine:
                 if tr_g:
                     rewritten_en = tr_g.strip().strip('"')
                     search_query = f"{rewritten_en} {search_query}"
-            else:
+            if not rewritten_en:
                 # Deterministic Telugu/Hindi -> English keyword bridge
                 xl_map = {
                     "మందు": "medicines furosemide telmisartan metformin dosage",
@@ -585,6 +612,7 @@ class RAGForgeEngine:
                     "ఆరోగ్యశ్రీ": "Aarogyasri NTR Vaidya Seva Andhra Pradesh health cover",
                     "పెన్షన్": "NTR Bharosa senior citizen pension",
                     "ఆయుష్మాన్": "Ayushman Bharat Vaya Vandana 70+ health cover",
+                    "పథకం": "government welfare scheme eligibility",
                     "పోలీసు": "MHA I4C digital arrest police CBI scam advisory",
                     "డబ్బులు": "RBI Sachet UPI OTP coercion scam",
                     "దवाई": "medicines furosemide telmisartan metformin",
@@ -634,7 +662,7 @@ class RAGForgeEngine:
         top_score = float(top5[0]["_rerank_score"]) if top5 else 0.0
         top_lex = float(top5[0].get("_lex_overlap", 0.0)) if top5 else 0.0
 
-        if top5 and 0.16 <= top_score < 0.42:
+        if top5 and 0.20 <= top_score < 0.45:
             s_rw = time.perf_counter()
             sub_qs = self._rewrite_query_deterministic(search_query)
             if gemini_service.is_configured:
@@ -682,7 +710,7 @@ class RAGForgeEngine:
             float(c.get("_lex_overlap", 0.0)) > 0.0 or float(c.get("_bm25_score", 0.0)) > 0.5
             for c in top5
         )
-        if not top5 or top_score < 0.22 or (top_score < 0.45 and not has_any_lexical_match):
+        if not top5 or top_score < 0.25 or (top_score < 0.45 and not has_any_lexical_match):
             latency = int((time.perf_counter() - t0) * 1000)
             refusal_text = (
                 "Not found in the indexed documents. Please upload the relevant prescription, bill, policy, "
@@ -697,6 +725,7 @@ class RAGForgeEngine:
                 }
             )
             return GroundedRAGResponse(
+                answer_markdown=refusal_text,
                 answer_sentences=[
                     AnswerSentence(text=refusal_text, citation_ids=[], grounding="refused")
                 ],
@@ -835,6 +864,7 @@ class RAGForgeEngine:
 
         full_text = " ".join(s.text for s in sanitized_sentences)
         return GroundedRAGResponse(
+            answer_markdown=full_text,
             answer_sentences=sanitized_sentences,
             sources=sources,
             pipeline_trace=PipelineTrace(

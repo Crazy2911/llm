@@ -314,7 +314,7 @@ async def kavach_analyze(
     res = await kavach_scam_agent.analyze_call(
         audio_bytes=audio_bytes,
         transcript=transcript,
-        use_sample=use_sample if audio_bytes is None else False,
+        use_sample=use_sample if (audio_bytes is None and not (transcript or "").strip()) else False,
         language=language,
     )
     prof = resolve_request_profile(request)
@@ -352,7 +352,43 @@ async def vision_welfare_response(body: WelfareResponseRequest):
 # Agent 6: VayuDisaster
 # ---------------------------------------------------------------------------
 @router.get("/vayu/status")
-async def vayu_status(demo_heat_override: bool = False):
+async def vayu_status(request: Request, demo_heat_override: bool = False):
+    prof = resolve_request_profile(request)
+    if is_non_demo_session(prof) and prof is not None:
+        from agents.briefing import resolve_city_coords
+        from app.clients.open_meteo import fetch_weather_and_aqi
+        from rag.engine import rag_engine
+
+        members = prof.get("members") or []
+        city_cards = []
+        seen_c: set[str] = set()
+        for m in members:
+            c = (m.get("city") or prof.get("city") or "Hyderabad").strip()
+            if c.lower() not in seen_c:
+                seen_c.add(c.lower())
+                lat, lon = resolve_city_coords(c)
+                wx, _ = await fetch_weather_and_aqi(lat, lon, c, cache_key=f"mem_{c.lower()}")
+                city_cards.append(wx)
+        if not city_cards:
+            c = (prof.get("city") or "Hyderabad").strip()
+            lat, lon = resolve_city_coords(c)
+            wx, _ = await fetch_weather_and_aqi(lat, lon, c, cache_key=f"mem_{c.lower()}")
+            city_cards.append(wx)
+        env_rag = await rag_engine.query(
+            f"Heat exhaustion hydration and PM2.5 indoor air safety at {city_cards[0].get('temperature_c', 30)}C and AQI {city_cards[0].get('us_aqi', 80)}",
+            family_id=str(prof["user_id"]),
+            corpus_types=["first_aid", "nutrition_icmr"],
+        )
+        return {
+            "is_demo": False,
+            "parent_location": city_cards[0],
+            "engineer_location": city_cards[-1],
+            "member_cities": city_cards,
+            "gdacs_events": [],
+            "personalized_risks": [],
+            "evacuation_checklist": [],
+            "rag_grounding": env_rag.model_dump(),
+        }
     return await vayu_disaster_agent.check_hazards(demo_heat_override=demo_heat_override)
 
 

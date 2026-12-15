@@ -213,7 +213,7 @@ async def crag_retrieve_and_grade(
         severity=Severity.INFO,
         domino_id=domino_id,
         latency_ms=(time.perf_counter() - t0) * 1000.0,
-        model_tier="embed:titan-v2" if settings.use_aws else "embed:fastembed-local",
+        model_tier="embed:gemini-embedding-001" if gemini_service.is_configured else "embed:fastembed-local",
     )
 
     t_rr = time.perf_counter()
@@ -225,7 +225,7 @@ async def crag_retrieve_and_grade(
         node_ids=[c["id"] for c in top3 if "id" in c],
         domino_id=domino_id,
         latency_ms=(time.perf_counter() - t_rr) * 1000.0,
-        model_tier="rerank:cohere-3.5" if settings.use_aws else "rerank:flashrank-local",
+        model_tier="rerank:flashrank-local",
         metadata={"top_score": top_score, "initial_k": len(top10), "final_k": len(top3)},
     )
 

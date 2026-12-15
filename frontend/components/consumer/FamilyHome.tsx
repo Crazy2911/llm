@@ -18,14 +18,16 @@ import {
   Film,
   FlaskConical,
   Heart,
+  HeartPulse,
   Landmark,
   MapPin,
   PhoneCall,
-  Pill,
   ShieldAlert,
   ShieldCheck,
+  Stethoscope,
   User,
   Users,
+  UtensilsCrossed,
 } from "lucide-react";
 import { apiGet, mediaUrl } from "@/lib/api";
 import { FamilyMember } from "@/lib/auth";
@@ -33,6 +35,13 @@ import { useKutumbStore } from "@/lib/store";
 import { EditAllergensModal } from "@/components/consumer/EditAllergensModal";
 import { SmartDropzoneCard } from "@/components/consumer/SmartDropzoneCard";
 import { FamilyGraphAssistant } from "@/components/consumer/FamilyGraphAssistant";
+import { MorningBriefingCard } from "@/components/consumer/MorningBriefingCard";
+import { DoseTrackerCard } from "@/components/consumer/DoseTrackerCard";
+import { LabPulsePanel } from "@/components/health/LabPulsePanel";
+import { AudioScribePanel } from "@/components/health/AudioScribePanel";
+import { EmergencyICEModal } from "@/components/safety/EmergencyICEModal";
+import { KutumbVaultPanel } from "@/components/vault/KutumbVaultPanel";
+import { SmritiGuardParentCard } from "@/components/smritiguard/SmritiGuardParentCard";
 import { KavachPanel } from "@/components/agents/KavachPanel";
 import { SarkariPanel } from "@/components/agents/SarkariPanel";
 import { CareOpsKitchenPanel } from "@/components/agents/CareOpsKitchenPanel";
@@ -48,7 +57,7 @@ const VisionGuardPanel = dynamic(() => import("@/components/agents/VisionGuardPa
   ),
 });
 
-type ParentTab = "today" | "health" | "hub" | "raglab";
+type ParentTab = "today" | "health" | "safety" | "vault" | "raglab";
 
 function humanizeHeadline(
   level: string,
@@ -72,7 +81,7 @@ function humanizeHeadline(
     return {
       title: `${familyName || "Your Family"} is all clear`,
       subtitle:
-        "All clear — drop a prescription, hospital bill, or fridge photo in Health & Safety to run your first check.",
+        "All clear — drop a prescription, lab report, hospital bill, or fridge photo in Health & Labs to run your first cited check.",
     };
   }
 
@@ -93,9 +102,9 @@ function humanizeHeadline(
     }
     if (raw.toLowerCase().includes("fall")) {
       return {
-        title: "Unanswered fall check-in — help summary ready",
+        title: "Unanswered fall check-in — Emergency ICE & First-Aid Ready",
         subtitle:
-          "Amma didn't answer the 10-second voice check. A one-page medical summary is ready for Dr. Srinivas Rao and Ramesh Uncle.",
+          "Amma didn't answer the 10-second voice check. Open Emergency ICE or download the one-page medical brief immediately.",
       };
     }
     return {
@@ -113,7 +122,7 @@ function humanizeHeadline(
   return {
     title: "Amma & Aarav are safe today",
     subtitle:
-      "Morning medicines taken on time in Vijayawada, air and weather checked, and Aarav's bedtime stories are ready for 8:30 PM.",
+      "Morning medicines tracked in Vijayawada, live weather & air quality checked, and Aarav's stories & StudyBuddy are ready.",
   };
 }
 
@@ -127,20 +136,26 @@ export function FamilyHome() {
 
   const [activeTab, setActiveTab] = useState<ParentTab>("today");
   const [editAllergensOpen, setEditAllergensOpen] = useState(false);
+  const [iceModalOpen, setIceModalOpen] = useState(false);
+  const [iceInitialIncident, setIceInitialIncident] = useState<string | undefined>(undefined);
   const [careFeed, setCareFeed] = useState<any[]>([]);
-  const [latestDischarge, setLatestDischarge] = useState<any>(null);
 
   const isDemo = familyOverview?.is_demo !== false;
   const familyName: string = familyOverview?.family_name || (isDemo ? "Sharma Family (Kanuru)" : "Your Family");
   const members: FamilyMember[] = Array.isArray(familyOverview?.members) ? familyOverview.members : [];
   const livingArrangement: string = familyOverview?.living_arrangement || (isDemo ? "remote" : "co_located");
 
+  const primaryElder =
+    members.find((m) => m.role === "elder") ||
+    members[0] ||
+    ({
+      id: isDemo ? "grandparent_savitri" : "member_1",
+      name: isDemo ? "Savitri Devi" : "Primary Member",
+    } as FamilyMember);
+
   useEffect(() => {
     apiGet<{ feed: any[] }>("/api/careops/feed")
       .then((res) => setCareFeed(res.feed || []))
-      .catch(() => {});
-    apiGet<{ audit: any }>("/api/discharge/latest")
-      .then((res) => setLatestDischarge(res.audit || null))
       .catch(() => {});
   }, [alerts.length, familyOverview?.family_name]);
 
@@ -181,47 +196,27 @@ export function FamilyHome() {
       ? "Savitri Devi (Vijayawada) · Aarav (Bengaluru)"
       : `${familyOverview?.city || "Home"}${familyOverview?.state ? `, ${familyOverview.state}` : ""}`;
 
-  // Collect active medications from latest discharge scan or demo seed
-  const activeMedications: Array<{ brand: string; salt: string; timing: string }> = (() => {
-    if (latestDischarge?.extracted_medications?.length) {
-      return latestDischarge.extracted_medications.map((m: any) => ({
-        brand: m.brand_name,
-        salt: m.generic_salt,
-        timing: `${m.frequency || "Daily"} · ${m.timing || "As prescribed"}`,
-      }));
-    }
-    const memberMeds: Array<{ brand: string; salt: string; timing: string }> = [];
-    members.forEach((m: any) => {
-      (m.medications || []).forEach((label: string) => {
-        memberMeds.push({ brand: label, salt: m.name, timing: "Synced from scan" });
-      });
-    });
-    if (memberMeds.length > 0) return memberMeds;
-    if (isDemo) {
-      return [
-        { brand: "Lasix 40mg", salt: "Furosemide", timing: "Morning · Active Home Med" },
-        { brand: "Glycomet 500mg", salt: "Metformin", timing: "After Breakfast & Dinner" },
-        { brand: "Telma 40mg", salt: "Telmisartan", timing: "Morning · BP Control" },
-      ];
-    }
-    return [];
-  })();
+  const openICE = (incident?: string) => {
+    setIceInitialIncident(incident);
+    setIceModalOpen(true);
+  };
 
   return (
     <div className="space-y-6" data-testid="family-home-view">
-      {/* Clean 4-Tab Consumer + RAG Lab Workspace Navigation */}
+      {/* Clean 5-Tab Consumer Command Center Navigation */}
       <nav
-        data-testid="parent-4tab-nav"
+        data-testid="parent-5tab-nav"
         aria-label="Family Workspace Tabs"
         className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#ECE7DF] bg-white p-2 shadow-sm"
       >
-        <div className="grid w-full grid-cols-2 gap-1.5 sm:w-auto sm:flex">
+        <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
           {(
             [
               ["today", "Today", CalendarHeart],
-              ["health", "Health & Safety", ShieldCheck],
-              ["hub", "Family Hub", Users],
-              ["raglab", "RAG Lab & Eval", FlaskConical],
+              ["health", "Health & Labs", Stethoscope],
+              ["safety", "Safety & SOS", ShieldCheck],
+              ["vault", "Family & Vault", Users],
+              ["raglab", "RAG Lab", FlaskConical],
             ] as const
           ).map(([key, label, Icon]) => {
             const active = activeTab === key;
@@ -231,7 +226,7 @@ export function FamilyHome() {
                 type="button"
                 onClick={() => setActiveTab(key)}
                 data-testid={`parent-tab-${key}`}
-                className={`flex items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold transition ${
+                className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition ${
                   active
                     ? "bg-[#2E7D5B] text-white shadow-sm"
                     : "text-[#4B5563] hover:bg-[#FAF8F5] hover:text-[#1F2937]"
@@ -244,7 +239,7 @@ export function FamilyHome() {
           })}
         </div>
 
-        <div className="hidden items-center gap-2 pr-2 text-xs text-[#6B7280] md:flex">
+        <div className="hidden items-center gap-2 pr-2 text-xs text-[#6B7280] xl:flex">
           <MapPin className="h-3.5 w-3.5 text-[#2E7D5B]" />
           <span className="font-semibold text-[#374151]">
             {livingArrangement === "remote" ? "Remote Care" : "Same Home"}:
@@ -254,10 +249,13 @@ export function FamilyHome() {
       </nav>
 
       {/* ==================================================================== */}
-      {/* TAB 1: TODAY — Status Bar, Active Meds & Caregiver Timeline, GraphRAG */}
+      {/* TAB 1: TODAY — Morning Briefing, Status, Dose Tracker, SmritiGuard   */}
       {/* ==================================================================== */}
       {activeTab === "today" && (
         <div className="space-y-6" data-testid="parent-tab-panel-today">
+          {/* Proactive Morning Family Briefing (EN / TE / HI + Edge-TTS) */}
+          <MorningBriefingCard />
+
           {/* Co-located / Remote Family Status Bar */}
           <section
             data-testid="triage-banner"
@@ -314,51 +312,10 @@ export function FamilyHome() {
             </div>
           </section>
 
-          {/* Active Medications & Caregiver Timeline */}
+          {/* Dose Tracker + Caregiver & Safety Timeline */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Active Medications */}
-            <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-emerald-50 text-[#2E7D5B]">
-                    <Pill className="h-4 w-4" />
-                  </div>
-                  <h2 className="text-base font-bold text-[#1F2937]">Active Medications</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("health")}
-                  className="text-xs font-semibold text-[#2E7D5B] hover:underline"
-                >
-                  Scan Prescription →
-                </button>
-              </div>
+            <DoseTrackerCard />
 
-              {activeMedications.length === 0 ? (
-                <div className="mt-4 rounded-2xl border border-dashed border-[#DDD5C7] bg-[#FAF8F5] p-5 text-center text-xs text-[#6B7280]">
-                  No prescriptions scanned yet. Drop a prescription or discharge summary in <strong>Health &amp; Safety</strong> to auto-sync medications and conditions here.
-                </div>
-              ) : (
-                <div className="mt-4 space-y-2.5">
-                  {activeMedications.slice(0, 6).map((m, idx) => (
-                    <div
-                      key={`${m.brand}-${idx}`}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-[#ECE7DF] bg-[#FAF8F5] px-4 py-3"
-                    >
-                      <div>
-                        <div className="text-sm font-bold text-[#1F2937]">{m.brand}</div>
-                        <div className="text-xs text-[#6B7280]">{m.salt}</div>
-                      </div>
-                      <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#2E7D5B] border border-[#D1E7DD]">
-                        {m.timing}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Caregiver & Safety Timeline */}
             <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -418,18 +375,88 @@ export function FamilyHome() {
             </section>
           </div>
 
-          {/* Unified Family GraphRAG Assistant */}
+          {/* SmritiGuard Dementia & Memory Care Card */}
+          <SmritiGuardParentCard isDemo={isDemo} onOpenICE={() => openICE()} />
+
+          {/* Unified Cited Family GraphRAG Assistant */}
           <FamilyGraphAssistant isDemo={isDemo} familyName={familyName} />
         </div>
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 2: HEALTH & SAFETY — Smart Dropzone, VisionGuard, KavachScam     */}
+      {/* TAB 2: HEALTH & LABS — Dropzone, LabPulse, Audio Scribe, Kitchen     */}
       {/* ==================================================================== */}
       {activeTab === "health" && (
         <div className="space-y-6" data-testid="parent-tab-panel-health">
-          {/* Unified Smart Document & Fridge Dropzone */}
+          {/* Universal 6-Category Smart Dropzone + MaskVault Before/After Slider */}
           <SmartDropzoneCard />
+
+          {/* LabPulse Longitudinal Biomarker Trends + 1-Page Pre-Doctor Visit Brief PDF */}
+          <LabPulsePanel memberId={primaryElder.id} memberName={primaryElder.name} />
+
+          {/* Doctor-Visit Audio Scribe */}
+          <AudioScribePanel memberId={primaryElder.id} />
+
+          {/* CareOps Clinical Nutrition Co-Pilot (ICMR-NIN) */}
+          <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
+            <div className="mb-4 flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-[#2E7D5B]">
+                <UtensilsCrossed className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-[#1F2937]">CareOps Clinical Kitchen (ICMR-NIN)</h2>
+                <p className="text-xs text-[#6B7280]">
+                  Dual-diet meal plans blocking family allergens &amp; citing ICMR-NIN Dietary Guidelines
+                </p>
+              </div>
+            </div>
+            <div className="rounded-2xl bg-[#0F172A] p-4 text-slate-100">
+              <CareOpsKitchenPanel consumerMode={true} />
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 3: SAFETY & SOS — Golden Hour ICE, VisionGuard, KavachScam       */}
+      {/* ==================================================================== */}
+      {activeTab === "safety" && (
+        <div className="space-y-6" data-testid="parent-tab-panel-safety">
+          {/* One-Tap Golden Hour Emergency ICE & Post-Fall Triage Banner */}
+          <section className="warm-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border-2 border-[#FECACA] bg-gradient-to-r from-[#FEF2F2] via-white to-[#FFF7ED] p-6">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#DC2626] text-white shadow">
+                <HeartPulse className="h-6 w-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-[#991B1B]">
+                  Golden Hour Emergency ICE Card &amp; First-Aid RAG Triage
+                </h2>
+                <p className="mt-0.5 text-xs text-[#4B5563]">
+                  Instant Blood Group, Active Medications, Anticoagulant Bleeding Alert, TPA Policy ID, Safe-Return QR &amp; ICMR/Red Cross checklist
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => openICE("elder_fall")}
+                data-testid="safety-tab-postfall-triage-btn"
+                className="rounded-2xl border border-[#DC2626] bg-white px-4 py-2.5 text-xs font-extrabold text-[#B91C1C] hover:bg-rose-50"
+              >
+                Run Post-Fall First-Aid Triage
+              </button>
+              <button
+                type="button"
+                onClick={() => openICE()}
+                data-testid="safety-tab-open-ice-btn"
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-[#DC2626] px-5 py-2.5 text-xs font-extrabold text-white shadow hover:bg-[#B91C1C]"
+              >
+                <HeartPulse className="h-4 w-4" />
+                Open Full ICE Card
+              </button>
+            </div>
+          </section>
 
           {/* VisionGuard Safety Camera */}
           <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
@@ -459,7 +486,7 @@ export function FamilyHome() {
             </div>
           </section>
 
-          {/* KavachScam Multilingual Phone Shield (Consumer Mode — zero dev DSP clutter) */}
+          {/* KavachScam Multilingual Phone Shield */}
           <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
             <div className="mb-4 flex items-center gap-2.5">
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-50 text-[#D97706]">
@@ -468,7 +495,7 @@ export function FamilyHome() {
               <div>
                 <h2 className="text-lg font-bold text-[#1F2937]">KavachScam Call Shield</h2>
                 <p className="text-xs text-[#6B7280]">
-                  Check suspicious phone calls in English, Telugu, or Hindi for digital-arrest or OTP/UPI scams
+                  Check suspicious phone calls in English, Telugu, or Hindi citing MHA I4C &amp; RBI advisories
                 </p>
               </div>
             </div>
@@ -480,10 +507,31 @@ export function FamilyHome() {
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 3: FAMILY HUB — Storybooks, SarkariHaq, Members/Allergens/Help   */}
+      {/* TAB 4: FAMILY & VAULT — KutumbVault, SarkariHaq, Stories, Members    */}
       {/* ==================================================================== */}
-      {activeTab === "hub" && (
-        <div className="space-y-6" data-testid="parent-tab-panel-hub">
+      {activeTab === "vault" && (
+        <div className="space-y-6" data-testid="parent-tab-panel-vault">
+          {/* KutumbVault — Insurance, Legal & Nominee RAG */}
+          <KutumbVaultPanel />
+
+          {/* SarkariHaq & BillAudit */}
+          <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
+            <div className="mb-4 flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-[#2E7D5B]">
+                <Landmark className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-[#1F2937]">SarkariHaq Benefits &amp; Hospital Bill Checker</h2>
+                <p className="text-xs text-[#6B7280]">
+                  Live Indian central &amp; state scheme eligibility + CGHS/PM-JAY bill auditing with dispute letter
+                </p>
+              </div>
+            </div>
+            <div className="rounded-2xl bg-[#0F172A] p-4 text-slate-100">
+              <SarkariPanel />
+            </div>
+          </section>
+
           {/* KathaPulse Storybooks & Device Kiosk Links */}
           <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -511,42 +559,24 @@ export function FamilyHome() {
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#F3E2B8] bg-[#FFF9EC] px-4 py-2 text-xs font-bold text-[#B45309] hover:bg-[#FEF3C7]"
                 >
                   <Film className="h-3.5 w-3.5" />
-                  Open Kids Cinema
+                  Open Kids Cinema &amp; StudyBuddy
                 </Link>
               </div>
             </div>
             <StoryShelf />
           </section>
 
-          {/* SarkariHaq Live Eligibility Checker */}
-          <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6">
-            <div className="mb-4 flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-[#2E7D5B]">
-                <Landmark className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-[#1F2937]">SarkariHaq Benefits &amp; Bill Checker</h2>
-                <p className="text-xs text-[#6B7280]">
-                  Live Indian central &amp; state scheme eligibility matched to your family ages and states
-                </p>
-              </div>
-            </div>
-            <div className="rounded-2xl bg-[#0F172A] p-4 text-slate-100">
-              <SarkariPanel />
-            </div>
-          </section>
-
           {/* Members, Allergens & Caregivers Manager */}
-          <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6 space-y-5">
+          <section className="warm-card rounded-3xl border border-[#ECE7DF] bg-white p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-rose-50 text-[#DC2626]">
                   <Heart className="h-5 w-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-[#1F2937]">Members, Allergens &amp; Caregivers</h2>
+                  <h2 className="text-lg font-bold text-[#1F2937]">Family Members, Allergens &amp; Blood Groups</h2>
                   <p className="text-xs text-[#6B7280]">
-                    Keep dietary allergens, health conditions, and trusted household help updated in one place
+                    Synced across Meal Planner, Emergency ICE Card, LabPulse, and SarkariHaq
                   </p>
                 </div>
               </div>
@@ -575,7 +605,7 @@ export function FamilyHome() {
                         <span className="text-sm font-bold text-[#1F2937]">{m.name}</span>
                       </div>
                       <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#2E7D5B] border border-[#D1E7DD]">
-                        {m.role} · {m.age}y
+                        {m.role} · {m.age}y {m.blood_group ? `· ${m.blood_group}` : ""}
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-[#6B7280]">
@@ -617,16 +647,12 @@ export function FamilyHome() {
                 ))}
               </div>
             )}
-
-            <div className="rounded-2xl bg-[#0F172A] p-4 text-slate-100">
-              <CareOpsKitchenPanel consumerMode={true} />
-            </div>
           </section>
         </div>
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 4: RAG LAB & EVAL — Unseen PDF X-Ray, Baseline vs RAG, KG        */}
+      {/* TAB 5: RAG LAB — Unseen PDF X-Ray, Baseline vs RAG, RAGAS, KG        */}
       {/* ==================================================================== */}
       {activeTab === "raglab" && (
         <div data-testid="parent-tab-panel-raglab">
@@ -638,6 +664,14 @@ export function FamilyHome() {
         open={editAllergensOpen}
         onClose={() => setEditAllergensOpen(false)}
         members={members}
+      />
+
+      <EmergencyICEModal
+        open={iceModalOpen}
+        onClose={() => setIceModalOpen(false)}
+        members={members}
+        isDemo={isDemo}
+        initialIncident={iceInitialIncident}
       />
     </div>
   );

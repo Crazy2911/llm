@@ -4,10 +4,11 @@ import { API_BASE } from "@/lib/api";
 
 export interface FamilyMember {
   id: string;
-  role: "elder" | "child";
+  role: "elder" | "child" | "adult";
   name: string;
   age: number;
   gender: "Male" | "Female";
+  blood_group?: string;
   city: string;
   state: string;
   allergens: string[];
@@ -16,10 +17,13 @@ export interface FamilyMember {
 }
 
 export interface CaregiverEntry {
+  id?: string;
   name: string;
-  role: "Home Attendant" | "Cook" | "School Van / Driver" | "Backup Neighbor";
+  role: "Home Attendant" | "Cook" | "School Van / Driver" | "Backup Neighbor" | "Family Doctor";
   phone: string;
 }
+
+export const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 
 export interface AuthProfile {
   user_id: string;

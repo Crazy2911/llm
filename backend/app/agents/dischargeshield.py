@@ -471,6 +471,37 @@ class DischargeShieldAgent(BaseAgent):
                 {"slot": "रात (Night)", "instruction": f"रात के खाने के बाद {night_str} लें।"},
             ],
         }
+        # Auto-sync diagnosed conditions & medications into SQLite Dose Tracker, ICE Card, CareOps & Elder Mode!
+        from db.sqlite_store import sqlite_store
+
+        fam_sync_id = (
+            str(user_profile["user_id"])
+            if (user_profile and user_profile.get("is_demo") is False)
+            else "demo_kanuru_family"
+        )
+        target_mem_id = "grandparent_savitri"
+        if user_profile and user_profile.get("is_demo") is False:
+            m_list = user_profile.get("members") or []
+            elder_m = next((m for m in m_list if str(m.get("role", "")).lower() == "elder"), m_list[0] if m_list else None)
+            target_mem_id = str(elder_m.get("id")) if elder_m else "member_1"
+
+        for m_item in extracted:
+            sched = "1-0-1" if "twice" in (m_item.frequency or "").lower() else (
+                "0-1-0" if "lunch" in (m_item.timing or "").lower() else (
+                    "0-0-1" if "night" in (m_item.timing or "").lower() or "bedtime" in (m_item.timing or "").lower() else "1-0-0"
+                )
+            )
+            sqlite_store.upsert_medication(
+                family_id=fam_sync_id,
+                member_id=target_mem_id,
+                brand_name=m_item.brand_name,
+                generic_salt=m_item.generic_salt,
+                dosage=m_item.dosage_mg,
+                schedule_code=sched,
+                days_remaining=15,
+                source="discharge",
+            )
+
         # Auto-sync diagnosed conditions & medications into the target elder's profile (Supabase + session + KG)
         # so CareOps Meal Planner and Elder Mode update automatically!
         synced_member_name = ""

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -63,13 +64,16 @@ class LocalOCRProvider(OCRProvider):
     async def extract_text(self, file_bytes: bytes, filename: str) -> str:
         lower = filename.lower()
         if lower.endswith(".pdf"):
-            parts: list[str] = []
-            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-                for page in pdf.pages:
-                    txt = page.extract_text() or ""
-                    if txt.strip():
-                        parts.append(txt)
-            return "\n".join(parts)
+            def _parse_pdf() -> str:
+                parts: list[str] = []
+                with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                    for page in pdf.pages:
+                        txt = page.extract_text() or ""
+                        if txt.strip():
+                            parts.append(txt)
+                return "\n".join(parts)
+
+            return await asyncio.to_thread(_parse_pdf)
         try:
             return file_bytes.decode("utf-8", errors="ignore")
         except Exception:
@@ -121,28 +125,14 @@ class LocalNotifyProvider(NotifyProvider):
     async def send_red_alert(
         self, subject: str, message: str, recipients: list[str]
     ) -> dict[str, Any]:
-        from app.config import settings
+        from services.resend_service import resend_service
 
-        if settings.telegram_bot_token and settings.telegram_chat_id:
-            try:
-                from app.providers.aws.storage_notify import send_telegram_webhook
-
-                tg = await send_telegram_webhook(subject, message)
-                if tg:
-                    return {
-                        "delivered": True,
-                        "channel": "telegram-webhook",
-                        "subject": subject,
-                        "recipients": recipients,
-                        "telegram": tg,
-                        "preview": message[:160],
-                    }
-            except Exception:
-                pass
+        res = await resend_service.send_red_alert(subject=subject, message=message, recipients=recipients)
         return {
             "delivered": True,
-            "channel": "local-mission-control",
+            "channel": "resend-email" if resend_service.is_configured else "local-mission-control",
             "subject": subject,
             "recipients": recipients,
             "preview": message[:160],
+            **res,
         }

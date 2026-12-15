@@ -23,10 +23,11 @@ _TOKEN_TTL_SEC = 7 * 24 * 3600  # 7 days
 
 class MemberProfile(BaseModel):
     id: str = Field(default_factory=lambda: f"mem_{uuid.uuid4().hex[:8]}")
-    role: Literal["elder", "child"] = "elder"
+    role: Literal["elder", "child", "adult"] = "elder"
     name: str = Field(min_length=1, max_length=80)
     age: int = Field(ge=0, le=120)
     gender: Literal["Male", "Female"] = "Female"
+    blood_group: str = Field(default="O+", max_length=8)
     city: str = Field(default="", max_length=80)
     state: str = Field(default="Andhra Pradesh", max_length=80)
     allergens: list[str] = Field(default_factory=list)
@@ -35,8 +36,9 @@ class MemberProfile(BaseModel):
 
 
 class CaregiverProfile(BaseModel):
+    id: str = Field(default_factory=lambda: f"cg_{uuid.uuid4().hex[:8]}")
     name: str = Field(min_length=1, max_length=80)
-    role: Literal["Home Attendant", "Cook", "School Van / Driver", "Backup Neighbor"] = "Home Attendant"
+    role: Literal["Home Attendant", "Cook", "School Van / Driver", "Backup Neighbor", "Family Doctor"] = "Home Attendant"
     phone: str = Field(default="", max_length=32)
 
 
@@ -56,6 +58,7 @@ DEMO_FAMILY_PROFILE: dict[str, Any] = {
             "name": "Savitri Devi",
             "age": 72,
             "gender": "Female",
+            "blood_group": "B+",
             "city": "Vijayawada",
             "state": "Andhra Pradesh",
             "allergens": [],
@@ -68,6 +71,7 @@ DEMO_FAMILY_PROFILE: dict[str, Any] = {
             "name": "Aarav",
             "age": 7,
             "gender": "Male",
+            "blood_group": "O+",
             "city": "Bengaluru",
             "state": "Karnataka",
             "allergens": ["Peanuts"],

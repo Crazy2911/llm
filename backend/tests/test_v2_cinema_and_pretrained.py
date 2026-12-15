@@ -7,12 +7,11 @@ from app.cognitive.forecast import forecast_cognitive_trajectory
 from app.config import BACKEND_ROOT, REPO_ROOT
 from app.graph.seed import app_state, seed_initial_state
 from app.main import app
-from app.orchestrator.strands_runtime import get_strands_status
-from app.providers.aws.luma_ray2 import estimate_luma_cost
+from app.orchestrator.strands_runtime import get_orchestrator_status
 from tests.test_voice_story import _make_5sec_wav
 
 
-def test_ecs_health_and_models_matrix_and_zero_retired_models():
+def test_cloudrun_health_and_zero_cost_models_matrix():
     client = TestClient(app)
 
     h = client.get("/health")
@@ -22,26 +21,26 @@ def test_ecs_health_and_models_matrix_and_zero_retired_models():
     mh = client.get("/api/system/health-models")
     assert mh.status_code == 200
     data = mh.json()
-    assert len(data["models"]) >= 15
-    assert data["budget_soft_cap_usd"] == 40.0
+    assert len(data["models"]) >= 12
+    assert data["session_cost_usd"] == 0.0
+    assert data["budget_soft_cap_usd"] == 0.0
     assert data["ffmpeg_available"] is True
 
-    strands_info = get_strands_status()
-    assert strands_info["installed"] is True
+    orch = get_orchestrator_status()
+    assert orch["zero_aws"] is True
+    assert orch["mcp_tools_count"] == 4
 
-    assert estimate_luma_cost("5s", 1) == 3.75
-    assert estimate_luma_cost("9s", 1) == 6.75
-
-    # Confirm zero retired model IDs (nova-canvas, nova-reel, claude-3-5-sonnet)
+    # Confirm zero retired model IDs and zero AWS imports
     for path in [
         REPO_ROOT / ".env.example",
-        REPO_ROOT / "docs" / "iam_policy.json",
         *list((BACKEND_ROOT / "app").rglob("*.py")),
+        *list((BACKEND_ROOT / "agents").rglob("*.py")),
     ]:
         txt = path.read_text(encoding="utf-8").lower()
         assert "nova-canvas" not in txt, f"Retired nova-canvas in {path}"
         assert "nova-reel" not in txt, f"Retired nova-reel in {path}"
         assert "claude-3-5-sonnet" not in txt, f"Retired claude-3-5-sonnet in {path}"
+        assert "import boto3" not in txt, f"AWS boto3 import in {path}"
 
 
 @pytest.mark.asyncio
@@ -54,7 +53,7 @@ async def test_ffmpeg_cinema_movie_muxed_with_real_voice_and_6mo_forecast():
     assert len(fc["points"]) == 6
     assert all("upper_95" in p and "lower_95" in p and "z_forecast" in p for p in fc["points"])
 
-    # 2. Upload 5s real Grandma voice -> automatically builds FFmpeg 4.4.2 Hybrid MP4 ($0 AWS cost!)
+    # 2. Upload 5s real Grandma voice -> automatically builds FFmpeg Hybrid MP4 ($0 cost!)
     wav_bytes = _make_5sec_wav()
     resp = client.post(
         "/api/kathapulse/story-audio",
@@ -79,7 +78,7 @@ async def test_ffmpeg_cinema_movie_muxed_with_real_voice_and_6mo_forecast():
     assert mv_resp.headers.get("accept-ranges") == "bytes"
     assert len(mv_resp.content) > 20000
 
-    # 4. Verify explicit cinema endpoint runs via FastAPI BackgroundTasks & exposes /api/cinema/status/{job_id}
+    # 4. Verify explicit cinema endpoint runs via FastAPI BackgroundTasks & exposes both status routes
     cin = client.post(
         "/api/cinema/generate",
         json={"story_id": body["story_id"], "mode": "hybrid", "duration": "5s", "async_render": True},
@@ -94,3 +93,7 @@ async def test_ffmpeg_cinema_movie_muxed_with_real_voice_and_6mo_forecast():
     assert st.status_code == 200
     assert st.json()["status"] == "completed"
     assert st.json()["movie_url"].endswith(".mp4")
+
+    st_alias = client.get(f"/api/kathapulse/jobs/{c_body['job_id']}")
+    assert st_alias.status_code == 200
+    assert st_alias.json()["status"] == "completed"
