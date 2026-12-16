@@ -75,21 +75,28 @@ async def maskvault_redact_file(file: UploadFile = File(...)):
     raw = await file.read()
     fname = (file.filename or "").lower()
     if fname.endswith((".png", ".jpg", ".jpeg", ".webp")):
-        # Run real OCR/Rekognition text extraction on the uploaded image itself
-        # (never inject synthetic patient PII onto clean pill-strip photos!)
         from PIL import Image
         import io as _io
+        from services.ocr_redaction_service import local_ocr_service
+        from services.gemini_service import gemini_service
 
+        mime = "image/png" if fname.endswith(".png") else "image/jpeg"
         extracted_txt = ""
         try:
             img = Image.open(_io.BytesIO(raw)).convert("RGB")
-            boxes, _ = maskvault_agent._extract_word_boxes(raw, img, known_text="")
-            extracted_txt = " ".join(str(b.get("text", "")) for b in boxes).strip()
+            extracted_txt = local_ocr_service.extract_full_text(img)
         except Exception:
             extracted_txt = ""
-        res = await maskvault_agent.redact(extracted_txt, image_bytes=raw)
+        if not extracted_txt:
+            extracted_txt = await gemini_service.ocr_image_vision(raw, mime_type=mime)
+        res = await maskvault_agent.redact(extracted_txt, image_bytes=raw, mime_type=mime)
+    elif fname.endswith(".pdf") or raw.startswith(b"%PDF"):
+        text = await providers.ocr.extract_text(raw, fname or "upload.pdf")
+        res = await maskvault_agent.redact(text)
+    elif raw.startswith((b"\x89PNG", b"\xff\xd8\xff", b"PK\x03\x04", b"RIFF")):
+        raise HTTPException(status_code=422, detail="Binary file uploaded without image/PDF extension; could not extract readable text.")
     else:
-        text = raw.decode("utf-8", errors="ignore")
+        text = raw.decode("utf-8", errors="strict")
         res = await maskvault_agent.redact(text)
     return res.model_dump()
 
@@ -595,31 +602,37 @@ async def smart_dropzone_analyze(
     category = hint.strip().lower()
     reason = f"Selected mode: {category}"
     if category not in ("prescription", "bill", "fridge"):
-        # 1. Try Gemini `gemini-4-hydrogen` auto-classification
-        gem_route = await gemini_service.route_smart_upload(raw, mime_type=mime, filename=filename)
-        if gem_route and gem_route.get("category") in ("prescription", "bill", "fridge"):
-            category = gem_route["category"]
-            reason = str(gem_route.get("reason") or "Classified by Gemini 4 Hydrogen")
+        from app.providers.factory import providers
+        from rag.sanitizer import sanitize_extracted_text
+
+        ocr_preview = sanitize_extracted_text(await providers.ocr.extract_text(raw, filename))
+        gem_cls = await gemini_service.classify_document_upload(
+            raw, mime_type=mime, filename=filename, ocr_preview=ocr_preview
+        )
+        if gem_cls is not None:
+            if gem_cls.category == "hospital_bill":
+                category = "bill"
+            elif gem_cls.category == "fridge_photo":
+                category = "fridge"
+            else:
+                category = "prescription"
+            reason = gem_cls.reason or f"Classified by Gemini 2.5 Flash ({category})"
         else:
-            # 2. Deterministic offline heuristic routing
-            if any(k in low_fn for k in ("bill", "invoice", "receipt", "charges")):
+            hay = f"{low_fn} {ocr_preview.lower()}"
+            if any(k in hay for k in ("bill", "invoice", "receipt", "charges", "grand total", "room rent", "miscellaneous admin", "consumables")):
                 category = "bill"
                 reason = "Detected hospital bill / invoice keywords"
-            elif any(k in low_fn for k in ("fridge", "kitchen", "meal", "food", "pantry", "veggie", "sabzi")):
+            elif any(k in hay for k in ("fridge", "kitchen", "meal", "food", "pantry", "veggie", "sabzi", "groceries")):
                 category = "fridge"
                 reason = "Detected fridge / food photo"
-            elif is_pdf:
-                from app.providers.factory import providers
-                txt_preview = (await providers.ocr.extract_text(raw, filename)).lower()
-                if any(k in txt_preview for k in ("invoice", "grand total", "room rent", "miscellaneous admin", "consumables", "hospital bill")):
-                    category = "bill"
-                    reason = "Detected itemized hospital billing charges in PDF"
-                else:
-                    category = "prescription"
-                    reason = "Detected medications / clinical discharge text in PDF"
+            elif any(k in hay for k in ("rx", "pill", "med", "strip", "prescription", "discharge", "tablet", "furosemide", "metformin")) or is_pdf:
+                category = "prescription"
+                reason = "Detected medications / clinical discharge text"
             else:
-                category = "fridge" if not any(k in low_fn for k in ("rx", "pill", "med", "strip", "prescription", "discharge")) else "prescription"
-                reason = "Routed image based on visual/filename context"
+                raise HTTPException(
+                    status_code=422,
+                    detail="Could not classify this upload automatically. Select Prescription, Hospital Bill, or Fridge Photo explicitly.",
+                )
 
     if category == "bill":
         res = await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=raw, filename=filename)

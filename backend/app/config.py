@@ -29,7 +29,9 @@ class Settings(BaseSettings):
     # Primary Multimodal LLM, Vision, Search Grounding & Embeddings (Google Gemini)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-4-hydrogen"
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
+    maskvault_vision_assist: bool = True
 
     # Fast Speech STT & Fallback LLM (Groq)
     groq_api_key: str = ""

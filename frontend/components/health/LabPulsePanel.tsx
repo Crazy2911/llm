@@ -15,6 +15,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
   const [trends, setTrends] = useState<any>(null);
   const [selectedTest, setSelectedTest] = useState<string>("HbA1c");
   const [busy, setBusy] = useState(false);
+  const [uploadResult, setUploadResult] = useState<any>(null);
 
   const loadTrends = () => {
     apiGet<any>(`/api/labs/trends/${memberId}`)
@@ -41,6 +42,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
       fd.append("file", file);
       fd.append("member_id", memberId);
       const res = await apiPostForm<any>("/api/labs/upload", fd);
+      setUploadResult(res);
       if (res.trends) setTrends(res.trends);
     } finally {
       setBusy(false);
@@ -86,6 +88,66 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
           </a>
         </div>
       </div>
+
+      {uploadResult?.error && (
+        <div
+          data-testid="lab-upload-error"
+          className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900"
+        >
+          {uploadResult.error}
+        </div>
+      )}
+
+      {uploadResult?.patient_mismatch_warning && (
+        <div
+          data-testid="lab-patient-mismatch-warning"
+          className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950"
+        >
+          ⚠️ {uploadResult.patient_mismatch_warning}
+        </div>
+      )}
+
+      {uploadResult?.current_upload?.biomarkers?.length > 0 && (
+        <div
+          data-testid="lab-current-upload-card"
+          className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 text-xs space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-slate-900">
+              Current Upload: {uploadResult.current_upload.doc_name}
+              {uploadResult.current_upload.patient_name
+                ? ` · Patient: ${uploadResult.current_upload.patient_name}`
+                : ""}
+            </span>
+            {uploadResult.current_upload.report_date && (
+              <span className="font-mono text-[11px] text-slate-500">
+                Date: {uploadResult.current_upload.report_date}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {uploadResult.current_upload.biomarkers.map((b: any, i: number) => (
+              <div
+                key={`${b.test_name}-${i}`}
+                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2"
+              >
+                <div>
+                  <div className="font-bold text-slate-900">{b.test_name}</div>
+                  {b.reference_range && (
+                    <div className="text-[10px] text-slate-500">Ref: {b.reference_range}</div>
+                  )}
+                </div>
+                <div className="text-right">
+                  <div className="font-mono font-extrabold text-[#0F766E]">
+                    {b.result_value ?? b.value} {b.unit}
+                  </div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">{b.status}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {!trends || (trends.series || []).length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#DDD5C7] bg-[#FAF8F5] p-6 text-center text-xs text-[#6B7280]">

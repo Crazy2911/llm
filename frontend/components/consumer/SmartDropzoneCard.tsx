@@ -19,7 +19,20 @@ import { useKutumbStore } from "@/lib/store";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 import { BeforeAfterSlider } from "@/components/consumer/BeforeAfterSlider";
 
-type SmartHint = "auto" | "prescription" | "lab_report" | "hospital_bill" | "fridge_photo" | "insurance_vault" | "textbook";
+type SmartHint = "auto" | "prescription" | "lab_report" | "hospital_bill" | "fridge_photo" | "policy_vault" | "textbook";
+
+const ROUTE_DISPLAY_NAMES: Record<string, string> = {
+  dischargeshield: "Prescription & Medicine Safety",
+  prescription: "Prescription & Medicine Safety",
+  lab_report: "LabPulse Biomarker Analyzer",
+  billaudit: "Hospital Bill Auditor",
+  hospital_bill: "Hospital Bill Auditor",
+  fridge: "CareOps Fridge Meal Planner",
+  fridge_photo: "CareOps Fridge Meal Planner",
+  policy_vault: "KutumbVault Policy Analyzer",
+  insurance_vault: "KutumbVault Policy Analyzer",
+  textbook: "StudyBuddy Textbook Indexer",
+};
 
 export function SmartDropzoneCard() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
@@ -136,7 +149,7 @@ export function SmartDropzoneCard() {
               ["lab_report", "Lab Report"],
               ["hospital_bill", "Hospital Bill"],
               ["fridge_photo", "Fridge Photo"],
-              ["insurance_vault", "Policy / Vault"],
+              ["policy_vault", "Policy / Vault"],
               ["textbook", "Textbook"],
             ] as const
           ).map(([k, lbl]) => (
@@ -217,30 +230,38 @@ export function SmartDropzoneCard() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-[#2E7D5B]">
               <CheckCircle2 className="h-4 w-4" />
-              Routed to{" "}
-              {output.routed_to === "dischargeshield"
-                ? "Prescription & Medicine Safety"
-                : output.routed_to === "billaudit"
-                ? "Hospital Bill Checker"
-                : "Family Fridge Meal Planner"}
+              Routed to {ROUTE_DISPLAY_NAMES[output.routed_to] || output.routed_to}
               <span className="font-normal text-[#6B7280]">· {output.classification_reason}</span>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                setActiveAgentModal(
-                  output.routed_to === "dischargeshield"
-                    ? "dischargeshield"
-                    : output.routed_to === "billaudit"
-                    ? "sarkarihaq"
-                    : "careops"
-                )
-              }
-              className="text-xs font-semibold text-[#2E7D5B] underline"
-            >
-              Open Full Details
-            </button>
+            {(output.routed_to === "dischargeshield" ||
+              output.routed_to === "prescription" ||
+              output.routed_to === "billaudit" ||
+              output.routed_to === "hospital_bill" ||
+              output.routed_to === "fridge" ||
+              output.routed_to === "fridge_photo") && (
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveAgentModal(
+                    output.routed_to === "dischargeshield" || output.routed_to === "prescription"
+                      ? "dischargeshield"
+                      : output.routed_to === "billaudit" || output.routed_to === "hospital_bill"
+                      ? "sarkarihaq"
+                      : "careops"
+                  )
+                }
+                className="text-xs font-semibold text-[#2E7D5B] underline"
+              >
+                Open Full Details
+              </button>
+            )}
           </div>
+
+          {output.result?.error && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950">
+              {output.result.error}
+            </div>
+          )}
 
           {/* 1. Prescription / Discharge result + Interactive MaskVault Before/After Slider */}
           {(output.routed_to === "dischargeshield" || output.routed_to === "prescription") && output.result && (
@@ -386,15 +407,20 @@ export function SmartDropzoneCard() {
           {output.routed_to === "lab_report" && output.result && (
             <div className="space-y-2 text-xs text-[#1F2937]">
               <div className="font-bold text-[#2E7D5B]">
-                Lab Report Indexed ({output.result.extracted_count || 0} biomarker reading(s) saved to LabPulse)
+                Lab Report: {output.result.doc_name} ({output.result.extracted_rows?.length || output.result.current_upload?.biomarkers?.length || 0} biomarker reading(s))
               </div>
+              {output.result.patient_mismatch_warning && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 font-semibold text-amber-950">
+                  ⚠️ {output.result.patient_mismatch_warning}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
-                {(output.result.biomarkers || []).map((b: any, i: number) => (
+                {(output.result.current_upload?.biomarkers || output.result.extracted_rows || []).map((b: any, i: number) => (
                   <span
                     key={i}
                     className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1F2937]"
                   >
-                    {b.test_name}: {b.value} {b.unit}
+                    {b.test_name}: {b.value ?? b.result_value} {b.unit}
                   </span>
                 ))}
               </div>
@@ -402,7 +428,7 @@ export function SmartDropzoneCard() {
           )}
 
           {/* 5. Insurance / Legal Vault result */}
-          {output.routed_to === "insurance_vault" && output.result?.item && (
+          {(output.routed_to === "policy_vault" || output.routed_to === "insurance_vault") && output.result?.item && (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
               <div className="font-bold">
                 Saved to KutumbVault: {output.result.item.title} ({output.result.item.category})

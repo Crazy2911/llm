@@ -74,53 +74,61 @@ async def smart_universal_scan(
     filename = file.filename or "upload.pdf"
     low_fn = filename.lower()
     ctype = (file.content_type or "").lower()
-    is_pdf = low_fn.endswith(".pdf") or "pdf" in ctype
-    mime = "application/pdf" if is_pdf else ("image/png" if low_fn.endswith(".png") else "image/jpeg")
+    is_pdf = low_fn.endswith(".pdf") or "pdf" in ctype or raw.startswith(b"%PDF")
+    mime = "application/pdf" if is_pdf else ("image/png" if (low_fn.endswith(".png") or raw.startswith(b"\x89PNG")) else "image/jpeg")
 
-    valid_cats = ("prescription", "lab_report", "hospital_bill", "fridge_photo", "insurance_vault", "textbook")
+    valid_cats = ("prescription", "lab_report", "hospital_bill", "fridge_photo", "policy_vault", "textbook")
     cat = hint.strip().lower()
+    if cat == "insurance_vault":
+        cat = "policy_vault"
     reason = f"Explicit mode: {cat}"
 
     if cat not in valid_cats:
-        schema = {
-            "type": "OBJECT",
-            "properties": {"category": {"type": "STRING"}, "reason": {"type": "STRING"}},
-        }
-        gem = await gemini_service.analyze_multimodal_json(
-            prompt=(
-                f"Classify uploaded file (filename={filename!r}, mime={mime}) into EXACTLY one of: "
-                "prescription, lab_report, hospital_bill, fridge_photo, insurance_vault, textbook. "
-                "Return JSON {category, reason}."
-            ),
-            media_bytes=raw,
-            mime_type=mime,
-            response_schema=schema,
-            temperature=0.0,
+        from app.providers.factory import providers
+        from rag.sanitizer import is_binary_or_garbage, sanitize_extracted_text
+
+        ocr_preview = sanitize_extracted_text(await providers.ocr.extract_text(raw, filename))
+        if is_binary_or_garbage(ocr_preview):
+            ocr_preview = ""
+
+        gem_cls = await gemini_service.classify_document_upload(
+            raw, mime_type=mime, filename=filename, ocr_preview=ocr_preview
         )
-        if gem and gem.get("category") in valid_cats:
-            cat = gem["category"]
-            reason = str(gem.get("reason") or "Classified by Gemini 4 Hydrogen")
+        if gem_cls is not None and gem_cls.category in valid_cats:
+            cat = gem_cls.category
+            reason = gem_cls.reason or f"Classified by Gemini 2.5 Flash ({cat})"
         else:
-            if any(k in low_fn for k in ("lab", "hba1c", "blood", "lipid", "pathology", "diagnostic")):
-                cat, reason = "lab_report", "Detected clinical lab report keywords"
-            elif any(k in low_fn for k in ("bill", "invoice", "receipt")):
-                cat, reason = "hospital_bill", "Detected hospital bill keywords"
-            elif any(k in low_fn for k in ("policy", "insurance", "vault", "nominee", "rc", "deed", "epfo")):
-                cat, reason = "insurance_vault", "Detected insurance/legal vault document"
-            elif any(k in low_fn for k in ("ncert", "chapter", "textbook", "evs", "science", "book")):
-                cat, reason = "textbook", "Detected school textbook / NCERT chapter"
-            elif any(k in low_fn for k in ("fridge", "kitchen", "food", "meal", "veggie", "sabzi")):
-                cat, reason = "fridge_photo", "Detected fridge / food photo"
-            elif not is_pdf and not any(k in low_fn for k in ("rx", "pill", "med", "prescription", "discharge")):
-                cat, reason = "fridge_photo", "Routed food/fridge photo to CareOps Culinary Vision"
+            hay = f"{low_fn} {ocr_preview.lower()}"
+            if any(k in hay for k in ("hba1c", "creatinine", "cholesterol", "egfr", "triglycerides", "pathology", "lab report", "laboratory", "reference range", "fasting glucose")):
+                cat, reason = "lab_report", "Detected clinical lab biomarkers in upload"
+            elif any(k in hay for k in ("hospital bill", "invoice", "bill no", "grand total", "room rent", "miscellaneous admin", "admission fee", "consumables", "receipt")):
+                cat, reason = "hospital_bill", "Detected itemized hospital billing charges"
+            elif any(k in hay for k in ("policy", "sum insured", "nominee", "insurance", "vault", "irdai", "vehicle rc", "deed", "epfo")):
+                cat, reason = "policy_vault", "Detected insurance/legal policy terms"
+            elif any(k in hay for k in ("ncert", "chapter", "textbook", "evaporation", "photosynthesis", "syllabus", "lesson")):
+                cat, reason = "textbook", "Detected school textbook / NCERT content"
+            elif any(k in hay for k in ("fridge", "kitchen", "grocery", "groceries", "vegetable", "paneer", "mango pickle", "peanut butter")):
+                cat, reason = "fridge_photo", "Detected fridge / food keywords"
+            elif any(k in hay for k in ("rx", "prescription", "discharge", "tablet", "tab.", "capsule", "cap.", "furosemide", "metformin", "telmisartan", "dosage", "mg ")):
+                cat, reason = "prescription", "Detected prescription / discharge medication terms"
             else:
-                cat, reason = "prescription", "Detected prescription / discharge document"
+                raise HTTPException(
+                    status_code=422,
+                    detail="Could not auto-classify this upload reliably (Vision classifier unavailable or image has no readable text). Please select a specific tab (Prescription, Lab Report, Hospital Bill, Fridge Photo, Policy / Vault, or Textbook).",
+                )
 
     target_mem = member_id.strip() or str((prof.get("members") or [{}])[0].get("id") or ("grandparent_savitri" if is_demo else "member_1"))
+    target_mem_name = str(
+        next((m.get("name") for m in (prof.get("members") or []) if str(m.get("id")) == target_mem), "")
+    )
 
     if cat == "lab_report":
         res = await labpulse_agent.upload_lab_report(
-            file_bytes=raw, filename=filename, family_id=fam_id, member_id=target_mem
+            file_bytes=raw,
+            filename=filename,
+            family_id=fam_id,
+            member_id=target_mem,
+            member_name=target_mem_name,
         )
         return {"routed_to": "lab_report", "classification_reason": reason, "result": res}
 
@@ -132,11 +140,11 @@ async def smart_universal_scan(
             save_isolated_state(fam_id, iso)
         return {"routed_to": "hospital_bill", "classification_reason": reason, "result": res}
 
-    if cat == "insurance_vault":
+    if cat == "policy_vault":
         res = await kutumbvault_agent.upload_vault_document(
             file_bytes=raw, filename=filename, family_id=fam_id
         )
-        return {"routed_to": "insurance_vault", "classification_reason": reason, "result": res}
+        return {"routed_to": "policy_vault", "classification_reason": reason, "result": res}
 
     if cat == "textbook":
         res = await studybuddy_agent.upload_textbook(
@@ -224,11 +232,13 @@ async def labs_upload(
     if not raw:
         raise HTTPException(status_code=400, detail="Empty lab report upload")
     target_mem = member_id.strip() or str((prof.get("members") or [{}])[0].get("id") or ("grandparent_savitri" if is_demo else "member_1"))
+    target_name = str(next((m.get("name") for m in (prof.get("members") or []) if str(m.get("id")) == target_mem), ""))
     return await labpulse_agent.upload_lab_report(
         file_bytes=raw,
         filename=file.filename or "lab_report.pdf",
         family_id=fam_id,
         member_id=target_mem,
+        member_name=target_name,
     )
 
 

@@ -5,11 +5,21 @@ import json
 import logging
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Optional, Type, TypeVar
 
 import numpy as np
+from pydantic import BaseModel
 
 from app.config import settings
+from services.schemas import (
+    DocumentClassification,
+    FridgeVisionExtraction,
+    HospitalBillExtraction,
+    LabReportExtraction,
+    SpatialPIIResponse,
+)
+
+TModel = TypeVar("TModel", bound=BaseModel)
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +48,8 @@ class GeminiService:
         if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
             self._cooldown_until = time.monotonic() + 45.0
 
-    def _get_client(self):
-        if not self.is_configured or self._in_cooldown():
+    def _get_client(self, ignore_cooldown: bool = False):
+        if not self.is_configured or (not ignore_cooldown and self._in_cooldown()):
             return None
         if self._client is None:
             from google import genai
@@ -168,6 +178,205 @@ class GeminiService:
             self._trip_cooldown_if_unavailable(exc)
             logger.warning("Gemini analyze_multimodal_json failed (%s): %s", type(exc).__name__, exc)
             return None
+
+    async def analyze_multimodal_pydantic(
+        self,
+        prompt: str,
+        pydantic_model: Type[TModel],
+        media_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        system_instruction: Optional[str] = None,
+        temperature: float = 0.0,
+        model_override: Optional[str] = None,
+    ) -> Optional[TModel]:
+        """Strict Pydantic extraction (567-labs/instructor pattern) using Gemini response_schema."""
+        client = self._get_client()
+        if client is None:
+            return None
+
+        target_model = model_override or settings.gemini_vision_model
+
+        def _call(model_name: str) -> Optional[TModel]:
+            from google.genai import types
+
+            parts: list[Any] = [prompt]
+            if media_bytes and mime_type:
+                parts.append(types.Part.from_bytes(data=media_bytes, mime_type=mime_type))
+
+            cfg_kwargs: dict[str, Any] = {
+                "temperature": temperature,
+                "response_mime_type": "application/json",
+                "response_schema": pydantic_model,
+            }
+            if system_instruction:
+                cfg_kwargs["system_instruction"] = system_instruction
+
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=parts,
+                config=types.GenerateContentConfig(**cfg_kwargs),
+            )
+            parsed_obj = getattr(resp, "parsed", None)
+            if isinstance(parsed_obj, pydantic_model):
+                return parsed_obj
+            raw_json = self._extract_json(getattr(resp, "text", "") or "")
+            if isinstance(raw_json, dict):
+                return pydantic_model.model_validate(raw_json)
+            return None
+
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_call, target_model), timeout=15.0)
+        except Exception as exc:
+            msg = str(exc)
+            if ("404" in msg or "NOT_FOUND" in msg) and target_model != "gemini-3.5-flash-lite":
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(_call, "gemini-3.5-flash-lite"), timeout=15.0
+                    )
+                except Exception as exc2:
+                    exc = exc2
+            self._trip_cooldown_if_unavailable(exc)
+            logger.warning("Gemini analyze_multimodal_pydantic (%s) failed (%s): %s", pydantic_model.__name__, type(exc).__name__, exc)
+            return None
+
+    async def classify_document_upload(
+        self,
+        file_bytes: bytes,
+        mime_type: str,
+        filename: str = "",
+        ocr_preview: str = "",
+    ) -> Optional[DocumentClassification]:
+        prompt = (
+            f"Classify this uploaded Indian family file (filename={filename!r}, mime={mime_type}) into EXACTLY one category:\n"
+            "- 'prescription': doctor Rx, medication strips, or hospital discharge summary\n"
+            "- 'lab_report': diagnostic pathology/blood test report (HbA1c, Creatinine, Cholesterol, CBC, TSH, eGFR)\n"
+            "- 'hospital_bill': itemized hospital invoice, medical bill, or pharmacy receipt\n"
+            "- 'fridge_photo': photograph of refrigerator shelves, groceries, vegetables, packaged food, or kitchen counter\n"
+            "- 'policy_vault': health/life insurance policy, RC, property deed, or nominee certificate\n"
+            "- 'textbook': school textbook/NCERT chapter or study worksheet\n"
+            + (f"\nExtracted OCR preview:\n{ocr_preview[:1200]}" if ocr_preview.strip() else "")
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=DocumentClassification,
+            media_bytes=file_bytes,
+            mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def detect_spatial_pii_boxes(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+    ) -> Optional[SpatialPIIResponse]:
+        prompt = (
+            "Locate ALL sensitive PII on this document image and return normalized bounding boxes [ymin, xmin, ymax, xmax] in 0..1000 scale.\n"
+            "REDACT strictly:\n"
+            "- Patient full names (printed or handwritten), Doctor names (Dr. ...), Policy Holder names\n"
+            "- Clinic/home street addresses, PIN codes\n"
+            "- Phone/mobile/landline numbers, email addresses\n"
+            "- Medical Registration IDs / UHID / MRN / Bill patient IDs / Aadhaar / PAN\n"
+            "- Handwritten signatures and doctor/clinic rubber stamps\n"
+            "NEVER redact: age, gender, vitals, dates, medication names/dosages, lab biomarker names/values/reference ranges, or hospital bill line item descriptions/prices."
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=SpatialPIIResponse,
+            media_bytes=image_bytes,
+            mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def extract_lab_report(
+        self,
+        file_bytes: bytes,
+        mime_type: str,
+        text_hint: str = "",
+    ) -> Optional[LabReportExtraction]:
+        prompt = (
+            "Extract all clinical lab test rows accurately from this Indian pathology/lab report.\n"
+            "Rules:\n"
+            "- Put the patient's numeric observed result in `result_value` (NEVER put the reference range value there).\n"
+            "- Put the printed reference range string in `reference_range` (e.g. '0.7 - 1.3').\n"
+            "- Keep `HbA1c` / `Glycosylated Hemoglobin` distinct from `Hemoglobin`.\n"
+            "- Include Total Cholesterol, HDL Cholesterol, LDL Cholesterol, Triglycerides, Creatinine, eGFR, Fasting Glucose, TSH, Vitamin D, Vitamin B12, Hemoglobin whenever present.\n"
+            "- Extract `patient_name`, `report_date` (YYYY-MM-DD), and `lab_name`."
+            + (f"\nOCR text:\n{text_hint[:2500]}" if text_hint.strip() else "")
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=LabReportExtraction,
+            media_bytes=file_bytes,
+            mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def extract_hospital_bill(
+        self,
+        file_bytes: bytes,
+        mime_type: str,
+        text_hint: str = "",
+    ) -> Optional[HospitalBillExtraction]:
+        prompt = (
+            "Extract all itemized billing rows from this Indian hospital invoice/bill.\n"
+            "Extract `hospital_name`, `bill_no`, `bill_date` (YYYY-MM-DD), `patient_name`, `grand_total`, "
+            "and every charge into `line_items` (`description`, `qty`, `unit_price_inr`, `amount_inr`). "
+            "Do NOT include subtotal/grand total summary lines inside `line_items`."
+            + (f"\nOCR text:\n{text_hint[:2500]}" if text_hint.strip() else "")
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=HospitalBillExtraction,
+            media_bytes=file_bytes,
+            mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def extract_fridge_items(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+    ) -> Optional[FridgeVisionExtraction]:
+        prompt = (
+            "List ONLY the food ingredients, produce, and packaged food/beverage labels clearly visible in this photo "
+            "(for example: Peanut Butter, Mixed Nuts, Soy Sauce, Mango Pickle, Milk, Curd, Paneer, Eggs, Prawns, Soy Tofu, "
+            "Mango Juice, Rice, Dal, Palak, Lauki, Bhindi, Tomatoes, Carrots, Lemons).\n"
+            "Do NOT guess or add any items that are not visible in the image. "
+            "If no food items are visible or the photo is unreadable, leave `detected_ingredients` empty and fill `unreadable_reason`."
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=FridgeVisionExtraction,
+            media_bytes=image_bytes,
+            mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def ocr_image_vision(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
+        """Transcribe clean readable text from an image or scanned PDF via Gemini Vision."""
+        client = self._get_client()
+        if client is None or not image_bytes:
+            return ""
+
+        def _call() -> str:
+            from google.genai import types
+
+            resp = client.models.generate_content(
+                model=settings.gemini_vision_model,
+                contents=[
+                    "Transcribe all legible text, tables, and numbers from this document cleanly line-by-line. Return plain text only.",
+                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                ],
+                config=types.GenerateContentConfig(temperature=0.0),
+            )
+            return (getattr(resp, "text", None) or "").strip()
+
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
+        except Exception as exc:
+            self._trip_cooldown_if_unavailable(exc)
+            logger.warning("Gemini ocr_image_vision failed (%s): %s", type(exc).__name__, exc)
+            return ""
 
     async def analyze_medical_document(
         self,
@@ -374,22 +583,27 @@ class GeminiService:
         )
 
     def embed_sync(self, texts: list[str]) -> Optional[list[np.ndarray]]:
-        """Embed texts using Google `gemini-embedding-001`."""
-        client = self._get_client()
+        """Embed texts using Google `gemini-embedding-001` in batches <= 80 to respect API limits."""
+        client = self._get_client(ignore_cooldown=True)
         if client is None or not texts:
             return None
         try:
-            resp = client.models.embed_content(
-                model=settings.gemini_embed_model,
-                contents=[t[:4000] for t in texts],
-            )
-            embeddings = getattr(resp, "embeddings", None) or []
             out: list[np.ndarray] = []
-            for emb in embeddings:
-                vals = getattr(emb, "values", None) or []
-                arr = np.array(vals, dtype=np.float32)
-                norm = float(np.linalg.norm(arr))
-                out.append(arr / norm if norm > 1e-8 else arr)
+            batch_size = 80
+            for start in range(0, len(texts), batch_size):
+                batch = [(t[:4000] if (t or "").strip() else " ") for t in texts[start : start + batch_size]]
+                resp = client.models.embed_content(
+                    model=settings.gemini_embed_model,
+                    contents=batch,
+                )
+                embeddings = getattr(resp, "embeddings", None) or []
+                if len(embeddings) != len(batch):
+                    return None
+                for emb in embeddings:
+                    vals = getattr(emb, "values", None) or []
+                    arr = np.array(vals, dtype=np.float32)
+                    norm = float(np.linalg.norm(arr))
+                    out.append(arr / norm if norm > 1e-8 else arr)
             return out if len(out) == len(texts) else None
         except Exception as exc:
             logger.warning("Gemini embed_sync failed (%s): %s", type(exc).__name__, exc)

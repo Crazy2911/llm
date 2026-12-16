@@ -19,7 +19,7 @@ export function CareOpsKitchenPanel({ consumerMode = false }: { consumerMode?: b
   const [mealPlan, setMealPlan] = useState<any>(null);
   const [ingredientsText, setIngredientsText] = useState(
     isDemo
-      ? "Fresh Spinach (Palak), Yellow Moong Dal, Paneer, Steel-cut Oats, Curd, Cucumber, Bananas, Peanut Chutney"
+      ? "Spinach (Palak), Yellow Moong Dal, Paneer, Steel-cut Oats, Curd, Cucumber, Bananas, Peanut Chutney"
       : "Spinach, Moong Dal, Tomatoes, Paneer, Oats, Curd"
   );
   const [busy, setBusy] = useState(false);
@@ -309,7 +309,13 @@ export function CareOpsKitchenPanel({ consumerMode = false }: { consumerMode?: b
           placeholder="Enter fridge ingredients (comma-separated)..."
         />
 
-        {mealPlan && (
+        {mealPlan && mealPlan.status === "extraction_failed" && (
+          <div className="rounded-xl border border-rose-500/50 bg-rose-950/40 px-3.5 py-2.5 text-xs font-semibold text-rose-200">
+            {mealPlan.error || "Could not extract food ingredients from the uploaded photo. Please try a clearer image or enter items manually."}
+          </div>
+        )}
+
+        {mealPlan && mealPlan.status !== "extraction_failed" && (
           <div className="space-y-3 text-xs">
             {/* Prominent Blocked Allergen Callout when peanut/allergen detected */}
             {(mealPlan.allergen_alert || (mealPlan.allergen_removed && mealPlan.allergen_removed.length > 0)) && (
@@ -318,7 +324,17 @@ export function CareOpsKitchenPanel({ consumerMode = false }: { consumerMode?: b
                 className="rounded-xl border-2 border-rose-500/70 bg-rose-950/55 px-3.5 py-2.5 text-xs font-extrabold text-rose-100 shadow"
               >
                 {mealPlan.allergen_alert ||
-                  `⚠️ Blocked Allergen Detected: ${mealPlan.allergen_removed.join(", ")} (Excluded for Aarav)`}
+                  `⚠️ Blocked Allergen Detected: ${mealPlan.allergen_removed.join(", ")}`}
+              </div>
+            )}
+
+            {/* Dynamic Condition-Specific Dietary Cautions (Diabetes / Sodium / Renal) */}
+            {Array.isArray(mealPlan.condition_warnings) && mealPlan.condition_warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-500/50 bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-100 space-y-1">
+                <div className="font-bold text-amber-300">Condition Dietary Warnings</div>
+                {mealPlan.condition_warnings.map((cw: string, idx: number) => (
+                  <div key={idx}>{cw}</div>
+                ))}
               </div>
             )}
 

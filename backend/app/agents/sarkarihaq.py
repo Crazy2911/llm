@@ -417,36 +417,49 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         is_img = filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
         mime = "image/png" if filename.lower().endswith(".png") else ("image/jpeg" if is_img else "application/pdf")
 
-        # Direct Google Gemini `gemini-4-hydrogen` structured bill extraction
-        gem_bill = await gemini_service.analyze_medical_document(
-            file_bytes=pdf_bytes,
-            mime_type=mime,
-            doc_hint="bill",
-        )
-        if gem_bill:
-            ocr_tool = "Google Gemini (gemini-4-hydrogen) Bill Vision + pdfplumber"
-
         # MaskVault redacts patient identity before auditing
         redaction = await maskvault_agent.redact(raw_text, domino_id=domino_id)
 
-        # Extract real bill/invoice date from the uploaded document (never hardcode 2026-12-10!)
-        from datetime import datetime as _dt
+        # Direct Google Gemini `gemini-2.5-flash` strict Pydantic HospitalBillExtraction
+        gem_bill = await gemini_service.extract_hospital_bill(
+            file_bytes=pdf_bytes,
+            mime_type=mime,
+            text_hint=redaction.redacted_text,
+        )
+        if gem_bill is not None and gem_bill.line_items:
+            ocr_tool = "Google Gemini 2.5 Flash Bill Vision + pdfplumber"
 
-        extracted_bill_date = ""
-        iso_m = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", redaction.redacted_text)
-        if iso_m:
-            extracted_bill_date = iso_m.group(1)
-        else:
-            dmy_m = re.search(r"\b(\d{2})[/-](\d{2})[/-](20\d{2})\b", redaction.redacted_text)
-            if dmy_m:
-                extracted_bill_date = f"{dmy_m.group(3)}-{dmy_m.group(2)}-{dmy_m.group(1)}"
+        hospital_name = (gem_bill.hospital_name.strip() if gem_bill and gem_bill.hospital_name else "")
+        bill_no = (gem_bill.bill_no.strip() if gem_bill and gem_bill.bill_no else "")
+        patient_name = (gem_bill.patient_name.strip() if gem_bill and gem_bill.patient_name else "")
+
+        if not hospital_name:
+            for ln in raw_text.splitlines()[:4]:
+                if any(k in ln.lower() for k in ("hospital", "medical", "clinic", "healthcare", "institute")):
+                    hospital_name = ln.strip().split("—")[0].strip()
+                    break
+        if not bill_no:
+            bm = re.search(r"(?:Bill|Invoice|Receipt)\s*(?:No\.?|Number|#)\s*[:\-]?\s*([A-Z0-9/-]{3,28})", raw_text, re.I)
+            if bm:
+                bill_no = bm.group(1).strip()
+
+        # Extract real bill/invoice date from the uploaded document (never fabricate a fake date!)
+        extracted_bill_date = (gem_bill.bill_date.strip()[:10] if gem_bill and gem_bill.bill_date else "")
+        if not extracted_bill_date:
+            iso_m = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", redaction.redacted_text)
+            if iso_m:
+                extracted_bill_date = iso_m.group(1)
             else:
-                extracted_bill_date = _dt.now().strftime("%Y-%m-%d")
+                dmy_m = re.search(r"\b(\d{2})[/-](\d{2})[/-](20\d{2})\b", redaction.redacted_text)
+                if dmy_m:
+                    extracted_bill_date = f"{dmy_m.group(3)}-{dmy_m.group(2)}-{dmy_m.group(1)}"
 
-        # Parse itemized lines: either `YYYY-MM-DD <desc> <qty> <unit> <total>` OR `<desc> <qty> <unit> <total>`
+        # Parse itemized lines: prefer strict Pydantic line_items if present on unseen/scanned bill, or structured regex over OCR text
         line_items: list[dict[str, Any]] = []
-        pattern_dated = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(.+?)\s+(\d+)\s+[₹Rs.\s]*([\d,]+)\s+[₹Rs.\s]*([\d,]+)\s*$")
-        pattern_undated = re.compile(r"^(?:\d+[.)]\s+)?([A-Za-z][A-Za-z0-9\s/().&+-]{3,75}?)\s+(\d+)\s+[₹Rs.\s]*([\d,]+)\s+[₹Rs.\s]*([\d,]+)\s*$")
+        pattern_dated = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:\s*\|\s*|\s+)(.+?)(?:\s*\|\s*|\s+)(\d+)(?:\s*\|\s*|\s+)[₹Rs.\s]*([\d,]+(?:\.\d+)?)(?:\s*\|\s*|\s+)[₹Rs.\s]*([\d,]+(?:\.\d+)?)\s*$")
+        pattern_undated = re.compile(r"^(?:\d+[.)]\s+)?([A-Za-z][A-Za-z0-9\s/().&,+-]{3,90}?)(?:\s*\|\s*|\s+)(\d+)(?:\s*\|\s*|\s+)[₹Rs.\s]*([\d,]+(?:\.\d+)?)(?:\s*\|\s*|\s+)[₹Rs.\s]*([\d,]+(?:\.\d+)?)\s*$")
+        pattern_desc_amt = re.compile(r"^(?:\d+[.)]\s+)?([A-Za-z][A-Za-z0-9\s/().&,+-]{3,90}?)\s+[₹Rs.]\s*([\d,]+(?:\.\d+)?)\s*$")
+
         for line in redaction.redacted_text.splitlines():
             sline = line.strip()
             if not sline or any(skip in sline.lower() for skip in ("grand total", "net payable", "sub total", "subtotal", "amount due")):
@@ -458,57 +471,98 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                         "date": m.group(1),
                         "description": m.group(2).strip(),
                         "qty": int(m.group(3)),
-                        "unit_price": int(m.group(4).replace(",", "")),
-                        "total": int(m.group(5).replace(",", "")),
+                        "unit_price": int(round(float(m.group(4).replace(",", "")))),
+                        "total": int(round(float(m.group(5).replace(",", "")))),
                     }
                 )
                 continue
             m2 = pattern_undated.match(sline)
             if m2:
                 qty = int(m2.group(2))
-                unit = int(m2.group(3).replace(",", ""))
-                tot = int(m2.group(4).replace(",", ""))
+                unit = int(round(float(m2.group(3).replace(",", ""))))
+                tot = int(round(float(m2.group(4).replace(",", ""))))
                 if qty > 0 and tot > 0 and (abs(qty * unit - tot) <= max(5, int(tot * 0.1)) or unit == tot):
                     line_items.append(
                         {
-                            "date": extracted_bill_date,
+                            "date": extracted_bill_date or "Invoice Date",
                             "description": m2.group(1).strip(),
                             "qty": qty,
                             "unit_price": unit,
                             "total": tot,
                         }
                     )
+                    continue
+            m3 = pattern_desc_amt.match(sline)
+            if m3:
+                tot = int(round(float(m3.group(2).replace(",", ""))))
+                if tot > 0:
+                    line_items.append(
+                        {
+                            "date": extracted_bill_date or "Invoice Date",
+                            "description": m3.group(1).strip(),
+                            "qty": 1,
+                            "unit_price": tot,
+                            "total": tot,
+                        }
+                    )
 
-        # Unseen hospital bill format fallback: pull Gemini `gemini-4-hydrogen` structured bill_items[]
-        if not line_items and gem_bill and gem_bill.get("bill_items"):
-            bill_dt = str(gem_bill.get("bill_date") or extracted_bill_date).strip() or extracted_bill_date
-            for row in gem_bill["bill_items"]:
-                if isinstance(row, dict) and row.get("description"):
-                    qty = max(1, int(float(row.get("qty", 1) or 1)))
-                    total = int(float(row.get("amount", row.get("total", 0)) or 0))
-                    unit = int(total / qty) if qty else total
-                    if total > 0:
-                        line_items.append(
-                            {
-                                "date": bill_dt,
-                                "description": str(row["description"]).strip(),
-                                "qty": qty,
-                                "unit_price": unit,
-                                "total": total,
-                            }
-                        )
+        # Strict Pydantic extraction override/fallback when regex didn't catch all rows or Vision parsed a photo bill cleanly
+        if gem_bill is not None and gem_bill.line_items and (not line_items or len(gem_bill.line_items) >= len(line_items)):
+            line_items = []
+            bill_dt = extracted_bill_date or "Invoice Date"
+            for row in gem_bill.line_items:
+                qty = max(1, int(row.qty))
+                total = int(round(float(row.amount_inr)))
+                unit = int(round(float(row.unit_price_inr))) if row.unit_price_inr > 0 else int(round(total / qty))
+                if total > 0:
+                    line_items.append(
+                        {
+                            "date": bill_dt,
+                            "description": row.description.strip(),
+                            "qty": qty,
+                            "unit_price": unit,
+                            "total": total,
+                        }
+                    )
+
+        if not line_items:
+            return {
+                "filename": filename,
+                "hospital_name": hospital_name,
+                "bill_no": bill_no,
+                "bill_date": extracted_bill_date,
+                "patient_name": patient_name,
+                "total_billed_inr": 0,
+                "potential_savings_inr": 0,
+                "line_items": [],
+                "duplicates": [],
+                "overcharges": [],
+                "flagged_items": [],
+                "insurance_exclusions": [],
+                "redaction_masked_count": len(redaction.entities_masked),
+                "error": f"Could not extract itemized charges from {filename}. Ensure a clear itemized hospital bill PDF or photo.",
+            }
 
         # 1. Duplicate line item check + 2. IRDAI List II Non-Payable & Consumable Cap checks
         IRDAI_NON_PAYABLE_KEYWORDS = (
+            "non-medical consumable",
+            "non medical consumable",
+            "gloves",
+            "masks",
+            "sanitizer",
             "miscellaneous admin",
+            "administrative",
+            "admin fee",
+            "admin charge",
+            "admission fee",
+            "admission charge",
             "file charges",
             "file charge",
             "documentation charge",
             "documentation fee",
-            "admin charge",
-            "admission charge",
             "registration fee",
             "medical record",
+            "surcharge",
         )
         seen: dict[tuple[str, str, int], dict[str, Any]] = {}
         duplicates: list[dict[str, Any]] = []
@@ -528,24 +582,24 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                     }
                 )
                 savings_inr += item["total"]
-            else:
-                seen[key] = item
+                continue
+            seen[key] = item
 
             low_desc = item["description"].lower()
 
-            # 2a. IRDAI List II Non-Payable Administrative / File Charges check
+            # 2a. IRDAI List II Non-Payable Consumables & Administrative / Admission Fees check
             if any(k in low_desc for k in IRDAI_NON_PAYABLE_KEYWORDS):
                 overcharges.append(
                     {
-                        "issue": "IRDAI NON-PAYABLE",
+                        "issue": "IRDAI LIST II NON-PAYABLE",
                         "item": item["description"],
                         "date": item["date"],
                         "billed_unit_inr": item["unit_price"],
                         "standard_cap_inr": 0,
                         "overcharge_inr": item["total"],
                         "explanation": (
-                            f"IRDAI List II Non-Payable exclusion: '{item['description']}' (₹{item['total']:,}) "
-                            "is a non-medical administrative/documentation fee that hospitals cannot pass to insurers or patients under standard guidelines."
+                            f"IRDAI Master Circular List I/II Non-Payable exclusion: '{item['description']}' (₹{item['total']:,}) "
+                            "consists of non-medical consumables or administrative/admission charges disallowed under IRDAI guidelines."
                         ),
                     }
                 )
@@ -564,7 +618,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                     excess = (item["unit_price"] - cap_val) * item["qty"]
                     overcharges.append(
                         {
-                            "issue": "INFLATED CAP",
+                            "issue": "INFLATED CGHS CAP",
                             "item": item["description"],
                             "date": item["date"],
                             "billed_unit_inr": item["unit_price"],
@@ -592,18 +646,19 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             exclusions.append(
                 {
                     "clause": "Non-Medical Consumables Exclusion",
-                    "plain_english": "Retail policies often reject PPE kits & probes unless a consumables rider is active — dispute inflated ₹4,800 PPE + ₹3,600 probe charges at billing desk.",
+                    "plain_english": "Retail policies often reject non-medical consumables unless a consumables rider is active — dispute itemized non-payable charges at the billing desk.",
                 }
             )
 
-        total_billed = sum(i["total"] for i in line_items) or 28550
+        total_billed = sum(i["total"] for i in line_items)
+        grand_total = int(round(gem_bill.grand_total)) if (gem_bill and gem_bill.grand_total > 0) else total_billed
         flagged_count = len(duplicates) + len(overcharges)
 
         await self.emit(
             tool_used=f"{ocr_tool} + BillAudit Rules",
             detail=(
-                f"Audited hospital bill (₹{total_billed:,}): found {len(duplicates)} duplicate charges & "
-                f"{len(overcharges)} inflated consumables — potential recovery ₹{savings_inr:,}!"
+                f"Audited hospital bill (₹{grand_total:,}): found {len(duplicates)} duplicate charges & "
+                f"{len(overcharges)} IRDAI/CGHS overcharges — potential savings ₹{savings_inr:,}!"
             ),
             severity=Severity.AMBER if flagged_count else Severity.GREEN,
             node_ids=["grandparent_savitri", "scheme_pmjay_70"],
@@ -617,8 +672,8 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                 severity=TriageLevel.AMBER,
                 title=f"BillAudit: ₹{savings_inr:,} Potential Overcharge + PM-JAY 70+ Match",
                 detail=(
-                    f"Detected {len(duplicates)} duplicate line items & {len(overcharges)} inflated consumables "
-                    f"on hospital bill. Savitri Devi (72) qualifies for Ayushman Bharat 70+ ₹5L cover."
+                    f"Detected {len(duplicates)} duplicate line items & {len(overcharges)} non-payable/inflated charges "
+                    f"on hospital bill ({hospital_name or filename})."
                 ),
                 risk=0.42,
                 node_ids=["grandparent_savitri", "scheme_pmjay_70"],
@@ -627,51 +682,57 @@ class SarkariHaqBillAuditAgent(BaseAgent):
 
         flagged_items = [
             {
-                "description": d.get("description", "Duplicate Charge"),
-                "issue_type": "DUPLICATE CHARGE",
-                "overcharge_inr": d.get("overcharge_inr", d.get("total", 0)),
-                "total": d.get("total", 0),
-                "reason": d.get("reason", "Duplicate line item billed twice"),
+                "description": d["item"],
+                "issue_type": d["issue"],
+                "overcharge_inr": d["overcharge_inr"],
+                "total": d["overcharge_inr"],
+                "reason": d["explanation"],
             }
             for d in duplicates
         ] + [
             {
-                "description": o.get("description", "Inflated / Non-Payable Item"),
-                "issue_type": o.get("category", "IRDAI / CGHS CAP"),
-                "overcharge_inr": o.get("overcharge_inr", o.get("total", 0)),
-                "total": o.get("total", 0),
-                "reason": o.get("reason", "Exceeds CGHS / IRDAI List II guidelines"),
+                "description": o["item"],
+                "issue_type": o["issue"],
+                "overcharge_inr": o["overcharge_inr"],
+                "total": o["overcharge_inr"],
+                "reason": o["explanation"],
             }
             for o in overcharges
         ]
 
-        # Index redacted hospital bill into Qdrant & ground against CGHS/PM-JAY + IRDAI List II circulars
+        # Index redacted hospital bill into Qdrant & ground against CGHS/PM-JAY + IRDAI List II circulars (strict namespace!)
         from rag.engine import rag_engine
         from rag.ingestion import ingest_document_zero_pii
         from app.routers.rag import build_cited_dispute_letter
 
-        await ingest_document_zero_pii(
+        ingested_bill = await ingest_document_zero_pii(
             raw_text=redaction.redacted_text,
             filename=filename,
             family_id="demo_kanuru_family",
             corpus_type="hospital_bill",
-            effective_date=extracted_bill_date,
+            effective_date=extracted_bill_date or None,
         )
         bill_q = (
             "CGHS PM-JAY rate cap IRDAI List II non-payable Miscellaneous Admin File Charges "
-            "Paracetamol IV Vial Cotton Pack duplicate bill overcharge "
-            + " ".join(f["description"] for f in flagged_items[:4])
+            "consumables gloves masks sanitizer admission fee duplicate bill overcharge "
+            + " ".join(f["description"] for f in flagged_items[:5])
         )
         rag_g = await rag_engine.query(
             bill_q,
             family_id="demo_kanuru_family",
             corpus_types=["hospital_bill", "billing_rates"],
+            namespaces=["irdai_circulars", "uploaded_docs"],
+            doc_id=ingested_bill.get("doc_id"),
             pii_scrubbed=len(redaction.entities_masked),
         )
 
         result = {
             "filename": filename,
+            "hospital_name": hospital_name,
+            "bill_no": bill_no,
             "bill_date": extracted_bill_date,
+            "patient_name": patient_name,
+            "grand_total_inr": grand_total,
             "total_billed_inr": total_billed,
             "potential_savings_inr": savings_inr,
             "line_items": line_items,

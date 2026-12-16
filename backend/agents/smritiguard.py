@@ -7,6 +7,7 @@ from typing import Any, Optional
 from db.sqlite_store import sqlite_store
 from rag.engine import rag_engine
 from rag.ingestion import ingest_document_zero_pii
+from rag.sanitizer import humanize_slug
 
 
 DEMO_MEMORY_PROFILE_TEXT = """[Family Memory Profile — Savitri Devi Sharma]
@@ -177,8 +178,9 @@ class SmritiGuardAgent:
         prior = sqlite_store.list_cognitive_logs(family_id, member_id)
         prior_same_topic = sum(1 for p in prior if p.get("topic_key") == topic)
 
+        topic_label = humanize_slug(topic)
         detail_msg = (
-            f"Repeated question #{prior_same_topic + 1} on '{topic}' — answered calmly citing [Family Memory Profile]."
+            f"Repeated question #{prior_same_topic + 1} on {topic_label} — answered calmly citing [Family Memory Profile]."
             if prior_same_topic >= 1
             else "Answered gently citing [Family Memory Profile]."
         )
@@ -255,7 +257,12 @@ class SmritiGuardAgent:
                 sundowning_events += 1
 
         clusters = [
-            {"topic": k, "count": v, "severity": "AMBER" if v >= 2 else "GREEN"}
+            {
+                "topic": k,
+                "topic_label": humanize_slug(k),
+                "count": v,
+                "severity": "AMBER" if v >= 2 else "GREEN",
+            }
             for k, v in sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)
             if v >= 2
         ]

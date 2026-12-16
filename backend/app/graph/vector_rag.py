@@ -37,7 +37,7 @@ class DenseEmbeddingEngine:
             try:
                 from fastembed import TextEmbedding
 
-                self._fastembed_model = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+                self._fastembed_model = TextEmbedding(model_name="BAAI/bge-small-en-v1.5", local_files_only=True)
             except Exception:
                 self._fastembed_model = None
         return self._fastembed_model
@@ -68,7 +68,7 @@ class DenseEmbeddingEngine:
                     for t, vec in zip(missing, embs):
                         self._cache[t] = vec
             if all(t in self._cache for t in texts):
-                return [self._cache[t] for t in texts], f"Google Gemini ({settings.gemini_embed_model})"
+                return [self._cache[t] for t in texts], f"Gemini-Embed Vector GraphRAG ({settings.gemini_embed_model})"
 
         # 2. Local FastEmbed dense neural embeddings
         fe = self._get_fastembed()

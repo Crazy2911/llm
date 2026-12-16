@@ -63,7 +63,7 @@ class LocalOCRProvider(OCRProvider):
 
     async def extract_text(self, file_bytes: bytes, filename: str) -> str:
         lower = filename.lower()
-        if lower.endswith(".pdf"):
+        if lower.endswith(".pdf") or file_bytes.startswith(b"%PDF"):
             def _parse_pdf() -> str:
                 parts: list[str] = []
                 with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
@@ -71,13 +71,44 @@ class LocalOCRProvider(OCRProvider):
                         txt = page.extract_text() or ""
                         if txt.strip():
                             parts.append(txt)
+                if not parts:
+                    from pypdf import PdfReader
+
+                    reader = PdfReader(io.BytesIO(file_bytes))
+                    for page in reader.pages:
+                        txt = page.extract_text() or ""
+                        if txt.strip():
+                            parts.append(txt)
                 return "\n".join(parts)
 
-            return await asyncio.to_thread(_parse_pdf)
-        try:
-            return file_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            return ""
+            extracted = await asyncio.to_thread(_parse_pdf)
+            if not extracted.strip():
+                from services.gemini_service import gemini_service
+
+                extracted = await gemini_service.ocr_image_vision(file_bytes, mime_type="application/pdf")
+            return extracted
+
+        if lower.endswith((".png", ".jpg", ".jpeg", ".webp")) or file_bytes.startswith((b"\x89PNG", b"\xff\xd8\xff")):
+            from PIL import Image
+            from services.ocr_redaction_service import local_ocr_service
+            from services.gemini_service import gemini_service
+
+            def _ocr_img() -> str:
+                img = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+                return local_ocr_service.extract_full_text(img)
+
+            txt = await asyncio.to_thread(_ocr_img)
+            if not txt.strip():
+                mime = "image/png" if lower.endswith(".png") or file_bytes.startswith(b"\x89PNG") else "image/jpeg"
+                txt = await gemini_service.ocr_image_vision(file_bytes, mime_type=mime)
+            return txt
+
+        if lower.endswith((".txt", ".md", ".csv", ".json")) and not file_bytes.startswith((b"\x89PNG", b"\xff\xd8\xff", b"%PDF", b"PK\x03\x04")):
+            try:
+                return file_bytes.decode("utf-8")
+            except Exception:
+                return ""
+        return ""
 
 
 class LocalBlobProvider(BlobProvider):

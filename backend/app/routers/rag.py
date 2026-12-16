@@ -78,15 +78,45 @@ async def rag_ingest_live(
 
     grounded_answer = None
     if question.strip():
-        ans = await rag_engine.query(
-            question.strip(),
-            family_id=fam_id,
-            pii_scrubbed=ingested["pii_scrubbed"],
-        )
-        # Prepend ingestion stages to retrieval stages for complete end-to-end Pipeline X-Ray!
-        ans_dict = ans.model_dump()
-        ans_dict["pipeline_trace"]["stages"] = ingested["stages"] + ans_dict["pipeline_trace"]["stages"]
-        grounded_answer = ans_dict
+        if ingested["chunks_indexed"] == 0:
+            from rag.schemas import AnswerSentence, GroundedRAGResponse, PipelineTrace
+
+            err_msg = ingested.get("ingestion_error") or "No readable text could be extracted from the uploaded file."
+            grounded_answer = GroundedRAGResponse(
+                answer_markdown=err_msg,
+                answer_sentences=[AnswerSentence(text=err_msg, citation_ids=[], grounding="refused")],
+                sources=[],
+                pipeline_trace=PipelineTrace(
+                    pii_scrubbed=ingested["pii_scrubbed"],
+                    chunks_searched=0,
+                    rewritten_queries=[],
+                    latency_ms=ingested["latency_ms"],
+                    refused=True,
+                    stages=ingested["stages"],
+                ),
+                answer_text=err_msg,
+                model_used="Ingestion Quality Gate",
+            ).model_dump()
+        else:
+            # Query scoped to the uploaded document's doc_id first so unrelated global schemes never drown it out
+            ans = await rag_engine.query(
+                question.strip(),
+                family_id=fam_id,
+                include_public=False,
+                doc_id=ingested["doc_id"],
+                pii_scrubbed=ingested["pii_scrubbed"],
+            )
+            if ans.pipeline_trace.refused:
+                ans = await rag_engine.query(
+                    question.strip(),
+                    family_id=fam_id,
+                    include_public=True,
+                    doc_id=ingested["doc_id"],
+                    pii_scrubbed=ingested["pii_scrubbed"],
+                )
+            ans_dict = ans.model_dump()
+            ans_dict["pipeline_trace"]["stages"] = ingested["stages"] + ans_dict["pipeline_trace"]["stages"]
+            grounded_answer = ans_dict
 
     ingested.pop("chunks", None)
     return {
@@ -333,20 +363,31 @@ async def rag_medical_knowledge_graph(request: Request):
 
 
 def build_cited_dispute_letter(bill_audit: dict[str, Any], family_name: str = "Family Caregiver") -> str:
-    bill_date = bill_audit.get("bill_date") or datetime.now().strftime("%Y-%m-%d")
+    hospital_name = str(bill_audit.get("hospital_name") or "The Hospital Billing Department").strip()
+    bill_no = str(bill_audit.get("bill_no") or "").strip()
+    bill_date = str(bill_audit.get("bill_date") or "").strip()
+    patient_name = str(bill_audit.get("patient_name") or "").strip()
     flagged = bill_audit.get("flagged_items") or []
     savings = bill_audit.get("potential_savings_inr", 0)
     rag_g = bill_audit.get("rag_grounding") or {}
     sources = rag_g.get("sources") or []
 
+    ref_bits = [f"Hospital: {hospital_name}"]
+    if bill_no:
+        ref_bits.append(f"Bill No: {bill_no}")
+    if bill_date:
+        ref_bits.append(f"Invoice Date: {bill_date}")
+    if patient_name and not re.search(r"\[[A-Z_]+_\d+\]", patient_name):
+        ref_bits.append(f"Patient: {patient_name}")
+
     lines = [
         f"Date: {datetime.now().strftime('%Y-%m-%d')}",
-        "To: The Billing Superintendent / Medical Records Department",
-        f"Subject: Formal Request for Itemized Bill Audit & Credit Note (Invoice Date: {bill_date})",
+        f"To: The Billing Superintendent / Medical Records Department, {hospital_name}",
+        f"Subject: Formal Request for Itemized Bill Audit & Credit Note ({' | '.join(ref_bits)})",
         "",
         "Dear Sir / Madam,",
         "",
-        f"On behalf of {family_name}, we have reviewed the itemized hospital invoice dated {bill_date} "
+        f"On behalf of {family_name}, we have reviewed the itemized hospital invoice ({' | '.join(ref_bits)}) "
         "against statutory CGHS / PM-JAY benchmark rate caps and the IRDAI Master Circular on Health Insurance Standardization (List I & List II Non-Payable Expenses).",
         "",
         f"We formally request removal/adjustment of the following {len(flagged)} flagged line item(s) totaling ₹{int(savings):,}:",

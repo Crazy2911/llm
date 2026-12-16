@@ -20,4 +20,4 @@ async def test_maskvault_redacts_indian_pii():
     # Medication preserved for clinical audit!
     assert "Frusenex 40mg" in res.redacted_text
     etypes = {e["entity_type"] for e in res.entities_masked}
-    assert {"AADHAAR_IN", "PAN_IN", "PHONE_NUMBER", "MEDICAL_ID", "EMAIL_ADDRESS"}.issubset(etypes)
+    assert {"IN_AADHAAR", "IN_PAN", "IN_PHONE", "MED_REG_ID", "EMAIL_ADDRESS"}.issubset(etypes)

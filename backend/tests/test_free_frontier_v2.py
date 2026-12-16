@@ -85,7 +85,7 @@ async def test_smart_dropzone_routing_and_member_autosync():
     assert b2["routed_to"] == "billaudit"
     assert len(b2["result"]["flagged_items"]) >= 1
 
-    # 3. Auto-route fridge photo -> CareOps Fridge Meal Planner
+    # 3. Auto-route blank fridge photo -> CareOps refuses to hallucinate fake mock ingredients
     buf = io.BytesIO()
     Image.new("RGB", (320, 240), (240, 248, 240)).save(buf, format="JPEG")
     r3 = client.post(
@@ -96,7 +96,8 @@ async def test_smart_dropzone_routing_and_member_autosync():
     assert r3.status_code == 200, r3.text
     b3 = r3.json()
     assert b3["routed_to"] == "fridge"
-    assert b3["result"].get("shared_base_meal")
+    assert b3["result"]["status"] == "extraction_failed"
+    assert b3["result"]["error"]
 
 
 @pytest.mark.asyncio

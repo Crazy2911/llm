@@ -94,16 +94,8 @@ class LocalLLMProvider(LLMProvider):
         if ctx.get("kind") == "fridge":
             return json.dumps(
                 {
-                    "detected_ingredients": [
-                        "Fresh Palak (Spinach)",
-                        "Yellow Moong Dal",
-                        "Paneer (Cottage Cheese)",
-                        "Bottle Gourd (Lauki)",
-                        "Curd (Yogurt)",
-                        "Ripe Bananas",
-                        "Oats",
-                    ],
-                    "allergen_flags": ["No peanuts detected in fridge inventory"],
+                    "detected_ingredients": [],
+                    "error": "Vision extraction unavailable locally; upload a clear photo with Gemini Vision enabled.",
                 }
             )
         return "Detected pill strips: Lasix 40mg (Furosemide), Glycomet 500mg (Metformin), Telma 40mg (Telmisartan)."

@@ -14,6 +14,7 @@ from rank_bm25 import BM25Okapi
 
 from app.config import BACKEND_ROOT, settings
 from rag.chunker import structure_aware_chunk_pages
+from rag.sanitizer import resolve_namespace, trim_snippet_cleanly
 from rag.schemas import AnswerSentence, GroundedRAGResponse, PipelineTrace, SourceCitation
 from services.gemini_service import gemini_service
 from services.groq_service import groq_service
@@ -89,7 +90,7 @@ class HybridEmbedder:
             try:
                 from fastembed import TextEmbedding
 
-                self._fastembed = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+                self._fastembed = TextEmbedding(model_name="BAAI/bge-small-en-v1.5", local_files_only=True)
                 probe = list(self._fastembed.embed(["kutumbos probe"]))
                 self._mode = "fastembed"
                 self._dim = int(len(probe[0]))
@@ -332,12 +333,22 @@ class RAGForgeEngine:
         member_id: Optional[str] = None,
         state: Optional[str] = None,
         corpus_types: Optional[list[str]] = None,
+        namespaces: Optional[list[str]] = None,
+        doc_id: Optional[str] = None,
         effective_after: Optional[str] = None,
     ) -> bool:
         c_fam = str(chunk.get("family_id", "public"))
         allowed_fams = {family_id} | ({"public"} if include_public else set())
         if c_fam not in allowed_fams:
             return False
+        if doc_id and str(chunk.get("doc_id", "")) == doc_id:
+            return True
+        if doc_id and not include_public:
+            return False
+        if namespaces:
+            c_ns = str(chunk.get("namespace") or resolve_namespace(str(chunk.get("corpus_type", ""))))
+            if c_ns not in set(namespaces):
+                return False
         if corpus_types:
             allowed_ct = set(_expand_corpus_types(corpus_types) or [])
             if str(chunk.get("corpus_type", "")) not in allowed_ct:
@@ -365,6 +376,8 @@ class RAGForgeEngine:
         member_id: Optional[str] = None,
         state: Optional[str] = None,
         corpus_types: Optional[list[str]] = None,
+        namespaces: Optional[list[str]] = None,
+        doc_id: Optional[str] = None,
         effective_after: Optional[str] = None,
         top_k: int = 20,
         top_n: int = 5,
@@ -379,8 +392,10 @@ class RAGForgeEngine:
         allowed_fams = [family_id] + (["public"] if include_public else [])
         must_conds = [FieldCondition(key="family_id", match=MatchAny(any=allowed_fams))]
         expanded_ct = _expand_corpus_types(corpus_types)
-        if expanded_ct:
+        if expanded_ct and not doc_id:
             must_conds.append(FieldCondition(key="corpus_type", match=MatchAny(any=expanded_ct)))
+        if namespaces and not doc_id:
+            must_conds.append(FieldCondition(key="namespace", match=MatchAny(any=namespaces)))
 
         # 1. Qdrant Dense Search
         dense_ranks: dict[str, tuple[int, float]] = {}
@@ -403,6 +418,8 @@ class RAGForgeEngine:
                     member_id=member_id,
                     state=state,
                     corpus_types=corpus_types,
+                    namespaces=namespaces,
+                    doc_id=doc_id,
                     effective_after=effective_after,
                 ):
                     dense_ranks[cid] = (rank, float(pt.score or 0.0))
@@ -425,6 +442,8 @@ class RAGForgeEngine:
                     member_id=member_id,
                     state=state,
                     corpus_types=corpus_types,
+                    namespaces=namespaces,
+                    doc_id=doc_id,
                     effective_after=effective_after,
                 ):
                     continue
@@ -434,6 +453,16 @@ class RAGForgeEngine:
             for rank, (cid, sc) in enumerate(scored_pairs[:top_k], start=1):
                 if sc > 0.0:
                     bm25_ranks[cid] = (rank, sc)
+
+        # Guarantee uploaded document chunks (doc_id) surface prominently in Pipeline X-Ray / Unseen Dropzone queries
+        if doc_id:
+            for cid, ch in self._chunks.items():
+                if str(ch.get("doc_id", "")) == doc_id and str(ch.get("family_id", "")) == family_id:
+                    if cid not in dense_ranks:
+                        dense_ranks[cid] = (1, 0.85)
+                    if cid not in bm25_ranks:
+                        bm25_ranks[cid] = (1, 6.0)
+                    eligible_count = max(eligible_count, 1)
 
         # 3. Reciprocal Rank Fusion (RRF, k=60) -> Top 20
         all_cids = set(dense_ranks.keys()) | set(bm25_ranks.keys())
@@ -501,6 +530,8 @@ class RAGForgeEngine:
                     combined = round(min(0.15, dense_s * 0.25), 4)
                 else:
                     combined = round(min(0.99, max(0.0, 0.45 * lex_overlap + 0.30 * bm25_norm + 0.25 * dense_s)), 4)
+            if doc_id and str(c.get("doc_id", "")) == doc_id:
+                combined = round(min(0.99, combined + 0.35), 4)
             final_cands.append({**c, "_rerank_score": combined, "_lex_overlap": round(lex_overlap, 3)})
 
         final_cands.sort(key=lambda x: x["_rerank_score"], reverse=True)
@@ -563,6 +594,8 @@ class RAGForgeEngine:
         member_id: Optional[str] = None,
         state: Optional[str] = None,
         corpus_types: Optional[list[str]] = None,
+        namespaces: Optional[list[str]] = None,
+        doc_id: Optional[str] = None,
         effective_after: Optional[str] = None,
         pii_scrubbed: int = 0,
         answer_language: str = "en-IN",
@@ -644,6 +677,8 @@ class RAGForgeEngine:
             member_id=member_id,
             state=state,
             corpus_types=corpus_types,
+            namespaces=namespaces,
+            doc_id=doc_id,
             effective_after=effective_after,
             top_k=20,
             top_n=5,
@@ -686,6 +721,8 @@ class RAGForgeEngine:
                         member_id=member_id,
                         state=state,
                         corpus_types=corpus_types,
+                        namespaces=namespaces,
+                        doc_id=doc_id,
                         effective_after=effective_after,
                         top_k=20,
                         top_n=5,
@@ -752,7 +789,7 @@ class RAGForgeEngine:
                     doc_name=str(c.get("doc_name", "Indexed Document")),
                     page=int(c.get("page_number", 1) or 1),
                     section=str(c.get("section", "General")),
-                    snippet=str(c.get("text", ""))[:460],
+                    snippet=trim_snippet_cleanly(str(c.get("text", "")), 440),
                     dense_score=float(c.get("_dense_score", 0.0)),
                     bm25_score=float(c.get("_bm25_score", 0.0)),
                     rerank_score=float(c.get("_rerank_score", 0.0)),

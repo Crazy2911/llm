@@ -29,3 +29,5 @@ backend/.env
 .vscode/
 .idea/
 *.log
+.vercel
+.env*

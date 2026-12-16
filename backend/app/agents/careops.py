@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Optional
@@ -16,7 +17,7 @@ from app.schemas import Severity, TriageLevel
 ALLERGEN_SYNONYMS: dict[str, tuple[str, ...]] = {
     "peanuts": ("peanut", "groundnut", "palli", "పల్లీ", "moongfali", "मूंगफली", "singdana"),
     "peanut": ("peanut", "groundnut", "palli", "పల్లీ", "moongfali", "मूंगफली", "singdana"),
-    "tree nuts": ("almond", "cashew", "walnut", "pistachio", "hazelnut", "pecan", "badam", "kaju", "nut"),
+    "tree nuts": ("almond", "cashew", "walnut", "pistachio", "hazelnut", "pecan", "macadamia", "pine nut", "brazil nut", "badam", "kaju", "mixed nuts", "tree nut"),
     "milk/dairy": ("milk", "curd", "yogurt", "paneer", "cheese", "butter", "ghee", "cream", "dairy", "lassi"),
     "dairy": ("milk", "curd", "yogurt", "paneer", "cheese", "butter", "ghee", "cream", "dairy"),
     "eggs": ("egg", "eggs", "omelette", "bhurji"),
@@ -29,6 +30,31 @@ ALLERGEN_SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 
+_PLANT_BUTTER_OR_MILK_RE = re.compile(
+    r"\b(?:peanut|almond|cashew|walnut|nut|cocoa|shea|soy|soya|sunflower|sesame)\s+butter\b"
+    r"|\b(?:almond|coconut|oat|soy|soya|rice|cashew)\s+milk\b",
+    re.I,
+)
+
+CONDITION_DIET_ITEMS: dict[str, tuple[tuple[str, ...], str]] = {
+    "diabetes": (
+        ("mango juice", "fruit juice", "sweetened juice", "sugar", "jaggery", "white rice", "mithai", "sweets", "gulab jamun", "ice cream", "cola", "soda", "maida"),
+        "High-GI / Sugar caution",
+    ),
+    "sodium": (
+        ("soy sauce", "mango pickle", "pickle", "achar", "avakai", "papad", "salted", "instant noodles", "chips", "namkeen", "processed cheese", "canned soup"),
+        "High-Sodium caution",
+    ),
+}
+
+
+def _clean_ingredient_label(name: str) -> str:
+    """Normalize whitespace and collapse duplicated leading 'Fresh ' prefixes."""
+    text = re.sub(r"\s+", " ", str(name or "").strip())
+    text = re.sub(r"^(?:fresh\s+){2,}", "Fresh ", text, flags=re.I)
+    return text
+
+
 def _allergen_keywords_for(allergen: str) -> tuple[str, ...]:
     low = allergen.strip().lower()
     if low in ALLERGEN_SYNONYMS:
@@ -37,6 +63,19 @@ def _allergen_keywords_for(allergen: str) -> tuple[str, ...]:
         if k in low or low in k:
             return syns + (low,)
     return (low,)
+
+
+def _item_matches_allergen(item_low: str, alg_low: str) -> bool:
+    check_str = _PLANT_BUTTER_OR_MILK_RE.sub("", item_low) if alg_low in {"milk/dairy", "dairy", "milk"} else item_low
+    for k in _allergen_keywords_for(alg_low):
+        if not k:
+            continue
+        if k.isascii():
+            if re.search(rf"\b{re.escape(k)}", check_str):
+                return True
+        elif k in check_str:
+            return True
+    return False
 
 
 class CareOpsKitchenAgent(BaseAgent):
@@ -137,45 +176,56 @@ class CareOpsKitchenAgent(BaseAgent):
         from services.gemini_service import gemini_service
         from services.groq_service import groq_service
 
-        detected = list(ingredients or [])
+        detected = [_clean_ingredient_label(x) for x in (ingredients or []) if str(x).strip()]
         gemini_fridge_plan: Optional[dict[str, Any]] = None
 
         if fridge_image_bytes:
-            # Primary: Direct Google Gemini `gemini-4-hydrogen` Indian Culinary Fridge Vision
-            gem_res = await gemini_service.analyze_fridge_indian_cuisine(
+            # Strict Pydantic Gemini Vision extraction (`gemini-2.5-flash`) with zero fake mock fallbacks
+            ext = await gemini_service.extract_fridge_items(
                 image_bytes=fridge_image_bytes,
                 mime_type="image/jpeg",
-                family_members=family_members,
             )
-            if gem_res and gem_res.get("detected_ingredients"):
-                detected = [str(x).strip() for x in gem_res["detected_ingredients"] if str(x).strip()]
-                gemini_fridge_plan = gem_res
-                vis_tool = "Google Gemini (gemini-4-hydrogen) Indian Culinary Vision"
-            else:
-                vis_raw = await providers.llm.analyze_image(
-                    fridge_image_bytes, "Detect fridge ingredients", context={"kind": "fridge"}
+            extracted_raw: list[str] = []
+            if ext is not None:
+                for raw_item in [*(ext.detected_ingredients or []), *(ext.packaged_labels or [])]:
+                    cleaned = _clean_ingredient_label(raw_item)
+                    if cleaned and cleaned not in extracted_raw:
+                        extracted_raw.append(cleaned)
+            if extracted_raw:
+                detected = extracted_raw
+                vis_tool = "Google Gemini (gemini-2.5-flash) Fridge Vision"
+                await self.emit(
+                    tool_used=vis_tool,
+                    detail=f"Scanned fridge photo -> identified {len(detected)} items ({', '.join(detected[:6])}).",
+                    severity=Severity.INFO,
+                    node_ids=["grandparent_savitri", "child_aarav"] if is_demo else [],
+                    domino_id=domino_id,
                 )
-                vis_tool = "Local Indian Fridge-Vision Fallback"
-                try:
-                    import re as _re
-                    m_json = _re.search(r"\{.*\}", vis_raw, _re.S)
-                    parsed = json.loads(m_json.group(0) if m_json else vis_raw)
-                    vis_items = [str(x).strip() for x in parsed.get("detected_ingredients", []) if str(x).strip()]
-                    if vis_items:
-                        detected = vis_items
-                except Exception:
-                    if not detected:
-                        detected = ["Paneer", "Curd (Dahi)", "Fresh Coriander", "Yellow Moong Dal", "Spinach", "Chapati"]
-            await self.emit(
-                tool_used=vis_tool,
-                detail=f"Scanned fridge photo -> identified {len(detected)} Indian ingredients ({', '.join(detected[:6])}).",
-                severity=Severity.INFO,
-                node_ids=["grandparent_savitri", "child_aarav"] if is_demo else [],
-                domino_id=domino_id,
-            )
+            elif not detected:
+                reason = (
+                    (ext.unreadable_reason if ext and ext.unreadable_reason else "")
+                    or "Could not detect clear food items or labels in the uploaded fridge photo. Please upload a clearer photo or enter ingredients manually."
+                )
+                return {
+                    "status": "extraction_failed",
+                    "error": reason,
+                    "detected_ingredients": [],
+                    "safe_ingredients": [],
+                    "blocked_allergens": [],
+                    "allergen_removed": [],
+                    "condition_warnings": [],
+                }
 
         if not detected:
-            detected = ["Fresh Spinach (Palak)", "Yellow Moong Dal", "Paneer", "Steel-cut Oats", "Curd", "Cucumber", "Bananas"]
+            return {
+                "status": "extraction_failed",
+                "error": "No fridge ingredients or food photo provided. Please enter visible items or upload a clear photo.",
+                "detected_ingredients": [],
+                "safe_ingredients": [],
+                "blocked_allergens": [],
+                "allergen_removed": [],
+                "condition_warnings": [],
+            }
 
         # Pull constraints dynamically from logged-in family_members[] (or Demo KG if is_demo)
         elder_profiles: list[dict[str, Any]] = []
@@ -204,20 +254,38 @@ class CareOpsKitchenAgent(BaseAgent):
                 all_allergen_rules.append(("Aarav", str(alg)))
             all_conditions = [f"Savitri Devi: {c}" for c in elder_profiles[0]["conditions"]]
 
-        # Hard safety filter against ALL saved family allergens
+        # Hard safety filter against ALL saved family allergens (with peanut-butter dairy guard)
         blocked_items: list[str] = []
         blocked_reasons: list[str] = []
         for item in detected:
             item_low = item.lower()
             for mem_name, alg in all_allergen_rules:
-                kws = _allergen_keywords_for(alg)
-                if any(k and k in item_low for k in kws):
+                if _item_matches_allergen(item_low, alg.strip().lower()):
                     if item not in blocked_items:
                         blocked_items.append(item)
                         blocked_reasons.append(f"{item} ({alg} — excluded for {mem_name})")
                     break
 
         safe_ingredients = [i for i in detected if i not in blocked_items]
+
+        # Dynamic condition-aware dietary warnings (Diabetes / Hypertension / Low-Sodium / CKD)
+        condition_warnings: list[str] = []
+        for item in safe_ingredients:
+            item_low = item.lower()
+            for cond_entry in all_conditions:
+                clow = cond_entry.lower()
+                if any(tok in clow for tok in ("diabet", "t2dm", "sugar", "glycemic")):
+                    kws, label = CONDITION_DIET_ITEMS["diabetes"]
+                    if any(k in item_low for k in kws):
+                        warn = f"{label} ({cond_entry}): omit or restrict '{item}'."
+                        if warn not in condition_warnings:
+                            condition_warnings.append(warn)
+                if any(tok in clow for tok in ("hypertension", "bp", "blood pressure", "sodium", "kidney", "ckd", "renal")):
+                    kws, label = CONDITION_DIET_ITEMS["sodium"]
+                    if any(k in item_low for k in kws):
+                        warn = f"{label} ({cond_entry}): omit '{item}'."
+                        if warn not in condition_warnings:
+                            condition_warnings.append(warn)
         elder_target = (
             ", ".join(f"{e['name']} ({', '.join(e.get('conditions') or ['Balanced Senior Diet'])})" for e in elder_profiles)
             if elder_profiles
@@ -290,8 +358,19 @@ class CareOpsKitchenAgent(BaseAgent):
                     plan = json.loads(await providers.llm.generate_text(prompt, context=ctx))
                     meal_tool = "Local Dual-Diet Engine"
 
+        plan["status"] = "ok"
+        plan["shared_base_meal"] = _clean_ingredient_label(
+            re.sub(r"\bFresh\s+Fresh\b", "Fresh", str(plan.get("shared_base_meal") or ""), flags=re.I)
+        )
         plan["detected_ingredients"] = detected
         plan["safe_ingredients"] = safe_ingredients
+        plan["blocked_allergens"] = blocked_items
+        plan["condition_warnings"] = condition_warnings
+        if condition_warnings:
+            avoided_list = plan.setdefault("grandma_adaptation", {}).setdefault("avoided", [])
+            for cw in condition_warnings:
+                if cw not in avoided_list:
+                    avoided_list.append(cw)
         if blocked_items:
             plan["allergen_removed"] = blocked_items
             plan["allergen_alert"] = f"⚠️ Blocked Allergen Detected: {'; '.join(blocked_reasons)}"
@@ -317,7 +396,7 @@ class CareOpsKitchenAgent(BaseAgent):
         nut_rag = await rag_engine.query(
             nut_q,
             family_id=user_id if (not is_demo and user_id) else "demo_kanuru_family",
-            corpus_types=["nutrition_guideline"],
+            namespaces=["icmr_guidelines"],
         )
         plan["rag_grounding"] = nut_rag.model_dump()
 

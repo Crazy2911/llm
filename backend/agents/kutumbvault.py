@@ -96,11 +96,12 @@ class KutumbVaultAgent:
         }
 
     async def query_vault(self, *, family_id: str, question: str) -> dict[str, Any]:
-        # Include uploaded family vault docs + standard billing_rates insurance clause wordings
+        # Strictly isolate to family vault docs + IRDAI billing/insurance circulars (never welfare schemes!)
         rag_res = await rag_engine.query(
             question,
             family_id=family_id,
-            corpus_types=["vault", "billing_rates"],
+            corpus_types=["vault", "policy_vault", "billing_rates"],
+            namespaces=["uploaded_docs", "irdai_circulars"],
         )
         return rag_res.model_dump()
 

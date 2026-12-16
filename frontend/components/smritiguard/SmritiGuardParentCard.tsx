@@ -17,7 +17,7 @@ interface CognitiveLog {
 interface CognitiveAlertPayload {
   total_logs: number;
   sundowning_count: number;
-  repetition_clusters: Array<{ topic: string; count: number; severity: string }>;
+  repetition_clusters: Array<{ topic: string; topic_label?: string; count: number; severity: string }>;
   has_memory_care_flag: boolean;
   recent_logs: CognitiveLog[];
   deescalation_guide: GroundedRAGPayload | null;
@@ -224,7 +224,7 @@ export function SmritiGuardParentCard({ isDemo, onOpenICE }: Props) {
                       key={c.topic}
                       className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700"
                     >
-                      {c.topic.replace(/_/g, " ")} ×{c.count}
+                      {c.topic_label || c.topic.replace(/_/g, " ")} ×{c.count}
                     </span>
                   ))
                 ) : (
