@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -378,6 +379,36 @@ class KutumbSQLiteStore:
             "source": source,
         }
 
+    def deactivate_medication(self, family_id: str, member_id: Optional[str], drug_query: str) -> list[str]:
+        """Deactivate any active medication matching brand_name or generic_salt (used by DoctorScribe Stop orders)."""
+        q = re.sub(r"[^a-z0-9]+", " ", (drug_query or "").lower()).strip()
+        root = q.split()[0] if q else ""
+        if not root or len(root) < 3:
+            return []
+        stopped: list[str] = []
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with _LOCK, self._connect() as conn:
+            if member_id:
+                rows = conn.execute(
+                    "SELECT id, brand_name, generic_salt FROM medications WHERE family_id = ? AND member_id = ? AND active = 1",
+                    (family_id, member_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, brand_name, generic_salt FROM medications WHERE family_id = ? AND active = 1",
+                    (family_id,),
+                ).fetchall()
+            for r in rows:
+                b = str(r["brand_name"] or "").lower()
+                s = str(r["generic_salt"] or "").lower()
+                if root in b or root in s or (q and (q in b or q in s)):
+                    conn.execute(
+                        "UPDATE medications SET active = 0, updated_at = ? WHERE id = ?",
+                        (now_iso, r["id"]),
+                    )
+                    stopped.append(str(r["brand_name"]))
+        return stopped
+
     @staticmethod
     def _parse_schedule_slots(code: str) -> list[str]:
         low = (code or "").strip().lower()
@@ -487,37 +518,85 @@ class KutumbSQLiteStore:
             return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------
-    # KutumbVault Items
+    # KutumbVault Items (deduplicates/updates matching policies so nominee updates clear alerts cleanly)
     # ------------------------------------------------------------------
     def add_vault_item(self, family_id: str, item: dict[str, Any]) -> dict[str, Any]:
-        vid = f"vault_{uuid.uuid4().hex[:10]}"
         now_iso = datetime.now(timezone.utc).isoformat()
-        rec = {
+        pol_no = str(item.get("policy_number", "")).strip()
+        cat = str(item.get("category", "Insurance Policy")).strip()
+        title = str(item.get("title", "Family Policy Document")).strip()
+        provider = str(item.get("provider", "")).strip()
+        expiry = str(item.get("expiry_date", "")).strip()
+        nominee = str(item.get("nominee", "")).strip()
+        cov_inr = int(float(item.get("coverage_inr", 0) or 0))
+        doc_name = str(item.get("doc_name", "")).strip()
+        summary = str(item.get("summary", "")).strip()
+
+        with _LOCK, self._connect() as conn:
+            existing_rows = conn.execute(
+                "SELECT * FROM vault_items WHERE family_id = ? ORDER BY created_at DESC",
+                (family_id,),
+            ).fetchall()
+            match_id: Optional[str] = None
+            for row in existing_rows:
+                r_pol = str(row["policy_number"] or "").strip()
+                r_cat = str(row["category"] or "").strip()
+                r_title = str(row["title"] or "").strip().lower()
+                r_prov = str(row["provider"] or "").strip().lower()
+                r_nom = str(row["nominee"] or "").strip()
+                if pol_no and r_pol and pol_no.lower() == r_pol.lower():
+                    match_id = str(row["id"])
+                    break
+                if r_cat.lower() == cat.lower():
+                    if (not r_nom and nominee) or (title.lower() == r_title) or (provider and provider.lower() == r_prov):
+                        match_id = str(row["id"])
+                        break
+
+            if match_id:
+                conn.execute(
+                    """UPDATE vault_items
+                       SET title=?, provider=?, policy_number=?, expiry_date=?, nominee=?,
+                           coverage_inr=?, doc_name=?, summary=?, created_at=?
+                       WHERE id=? AND family_id=?""",
+                    (
+                        title,
+                        provider,
+                        pol_no,
+                        expiry,
+                        nominee,
+                        cov_inr,
+                        doc_name,
+                        summary,
+                        now_iso,
+                        match_id,
+                        family_id,
+                    ),
+                )
+                vid = match_id
+            else:
+                vid = f"vault_{uuid.uuid4().hex[:10]}"
+                conn.execute(
+                    """INSERT INTO vault_items
+                       (id, family_id, category, title, provider, policy_number, expiry_date, nominee, coverage_inr, doc_name, summary, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        vid, family_id, cat, title, provider, pol_no, expiry, nominee, cov_inr, doc_name, summary, now_iso
+                    ),
+                )
+        return {
             "id": vid,
             "family_id": family_id,
-            "category": str(item.get("category", "Insurance Policy")),
-            "title": str(item.get("title", "Family Policy Document")),
-            "provider": str(item.get("provider", "")),
-            "policy_number": str(item.get("policy_number", "")),
-            "expiry_date": str(item.get("expiry_date", "")),
-            "nominee": str(item.get("nominee", "")),
-            "coverage_inr": int(float(item.get("coverage_inr", 0) or 0)),
-            "doc_name": str(item.get("doc_name", "")),
-            "summary": str(item.get("summary", "")),
+            "category": cat,
+            "title": title,
+            "provider": provider,
+            "policy_number": pol_no,
+            "expiry_date": expiry,
+            "nominee": nominee,
+            "coverage_inr": cov_inr,
+            "doc_name": doc_name,
+            "summary": summary,
             "created_at": now_iso,
         }
-        with _LOCK, self._connect() as conn:
-            conn.execute(
-                """INSERT INTO vault_items
-                   (id, family_id, category, title, provider, policy_number, expiry_date, nominee, coverage_inr, doc_name, summary, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    rec["id"], rec["family_id"], rec["category"], rec["title"], rec["provider"],
-                    rec["policy_number"], rec["expiry_date"], rec["nominee"], rec["coverage_inr"],
-                    rec["doc_name"], rec["summary"], rec["created_at"],
-                ),
-            )
-        return rec
 
     def list_vault_items(self, family_id: str) -> list[dict[str, Any]]:
         with _LOCK, self._connect() as conn:

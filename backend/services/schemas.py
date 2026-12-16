@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Literal
+import re
+from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -43,6 +44,31 @@ class BiomarkerItem(BaseModel):
     reference_range: str = ""
     status: Literal["normal", "borderline", "high", "low"] = "normal"
 
+    @field_validator("result_value", mode="before")
+    @classmethod
+    def coerce_numeric_result(cls, v: Any) -> float:
+        if isinstance(v, (int, float)):
+            return float(v)
+        s = str(v or "").strip()
+        m = re.search(r"[-+]?\d+(?:\.\d+)?", s)
+        if not m:
+            raise ValueError(f"Non-numeric biomarker result: {s!r}")
+        return float(m.group(0))
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v: Any) -> str:
+        low = str(v or "normal").strip().lower()
+        if low in ("normal", "borderline", "high", "low"):
+            return low
+        if any(k in low for k in ("elev", "crit", "above", "positive", "abnormal")):
+            return "high"
+        if any(k in low for k in ("below", "defic", "reduc")):
+            return "low"
+        if any(k in low for k in ("prediab", "border", "mild")):
+            return "borderline"
+        return "normal"
+
 
 class LabReportExtraction(BaseModel):
     patient_name: str = ""
@@ -71,3 +97,32 @@ class FridgeVisionExtraction(BaseModel):
     detected_ingredients: list[str] = Field(default_factory=list)
     packaged_labels: list[str] = Field(default_factory=list)
     unreadable_reason: str = ""
+
+
+class PolicyVaultExtraction(BaseModel):
+    category: str = "Health Insurance"
+    title: str = ""
+    provider: str = ""
+    policy_number: str = ""
+    expiry_date: str = ""
+    nominee: str = ""
+    coverage_inr: int = Field(default=0, ge=0)
+    covered_conditions: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class ScribedMedicationItem(BaseModel):
+    brand_name: str = Field(min_length=1)
+    generic_salt: str = ""
+    dosage: str = ""
+    schedule_code: str = "1-0-0"
+    slots: list[str] = Field(default_factory=lambda: ["Morning"])
+
+
+class ConsultationScribeExtraction(BaseModel):
+    stopped_drugs: list[str] = Field(default_factory=list)
+    updated_medications: list[ScribedMedicationItem] = Field(default_factory=list)
+    dosage_changes: list[str] = Field(default_factory=list)
+    follow_ups: list[str] = Field(default_factory=list)
+    mentioned_drugs: list[str] = Field(default_factory=list)
+    plain_summary: str = ""

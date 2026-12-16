@@ -235,8 +235,9 @@ def measure_real_audio_speech_cadence(
     trimmed = active[first_i : last_i + 1]
     trimmed_dur = max(0.5, len(trimmed) * 0.02)
 
-    # Measure internal silence runs >= 0.40s (20 frames)
+    # Measure internal silence runs >= 0.40s (20 frames) — language-neutral dementia rhythm biomarker
     mid_pause_frames = 0
+    pause_lengths_sec: list[float] = []
     run = 0
     for is_speech in trimmed:
         if not is_speech:
@@ -244,11 +245,14 @@ def measure_real_audio_speech_cadence(
         else:
             if run >= 20:
                 mid_pause_frames += run
+                pause_lengths_sec.append(run * 0.02)
             run = 0
     active_speech_frames = max(10, int(np.sum(trimmed)))
     active_speech_sec = active_speech_frames * 0.02
     mid_pause_sec = mid_pause_frames * 0.02
     pause_ratio = min(0.85, round(mid_pause_sec / max(active_speech_sec, 0.5), 4))
+    avg_pause_dur = round(float(np.mean(pause_lengths_sec)), 3) if pause_lengths_sec else 0.0
+    voiced_ratio = round(active_speech_frames / max(1, len(trimmed)), 4)
 
     wc = len([w for w in (transcript or "").strip().split() if w])
     wpm = round(wc / max(trimmed_dur / 60.0, 0.05), 1) if wc > 0 else 0.0
@@ -256,6 +260,9 @@ def measure_real_audio_speech_cadence(
         "trimmed_duration_sec": round(trimmed_dur, 2),
         "active_speech_sec": round(active_speech_sec, 2),
         "mid_speech_pause_ratio": pause_ratio,
+        "avg_pause_duration_sec": avg_pause_dur,
+        "pause_count": len(pause_lengths_sec),
+        "voiced_ratio": voiced_ratio,
         "words_per_minute": wpm,
     }
 

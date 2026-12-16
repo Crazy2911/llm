@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { Check, Copy, ExternalLink, Film, PhoneCall, QrCode, X } from "lucide-react";
-import { getAuthToken, loginJudgeDemo } from "@/lib/auth";
+import { getAuthProfile, getAuthToken, loginJudgeDemo } from "@/lib/auth";
+import { resolvePersonaDisplay } from "@/lib/persona";
+import { useKutumbStore } from "@/lib/store";
 
 interface Props {
   open: boolean;
@@ -12,6 +14,9 @@ interface Props {
 }
 
 export function PairDevicesModal({ open, onClose }: Props) {
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
+  const profile = getAuthProfile();
+  const persona = resolvePersonaDisplay(profile || familyOverview, familyOverview?.members);
   const [baseUrl, setBaseUrl] = useState("http://localhost:3000");
   const [familyToken, setFamilyToken] = useState<string>("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -59,7 +64,7 @@ export function PairDevicesModal({ open, onClose }: Props) {
             <div>
               <h2 className="text-lg font-bold text-[#1F2937]">Pair Family Devices (QR Codes)</h2>
               <p className="text-xs text-[#6B7280]">
-                Scan on Amma&apos;s smartphone or Aarav&apos;s tablet to launch their dedicated, PIN-locked screen.
+                Scan on {persona.elderName}&apos;s smartphone or {persona.childName || "family"}&apos;s tablet to launch their dedicated, PIN-locked screen.
               </p>
             </div>
           </div>
@@ -90,7 +95,7 @@ export function PairDevicesModal({ open, onClose }: Props) {
           <div className="flex flex-col items-center rounded-2xl border border-[#E6DFD3] bg-[#FFFDF9] p-5 text-center">
             <div className="flex items-center gap-2 text-sm font-bold text-[#1F2937]">
               <PhoneCall className="h-4 w-4 text-[#2E7D5B]" />
-              Amma&apos;s Phone (/amma)
+              {persona.elderKioskLabel} (/amma)
             </div>
             <p className="mt-0.5 text-[11px] text-[#6B7280]">
               Zero-reading voice kiosk · EN / HI / TE
@@ -121,7 +126,7 @@ export function PairDevicesModal({ open, onClose }: Props) {
           <div className="flex flex-col items-center rounded-2xl border border-[#E6DFD3] bg-[#FFFDF9] p-5 text-center">
             <div className="flex items-center gap-2 text-sm font-bold text-[#1F2937]">
               <Film className="h-4 w-4 text-[#D97706]" />
-              Aarav&apos;s Cinema (/aarav)
+              {persona.childKioskLabel} (/aarav)
             </div>
             <p className="mt-0.5 text-[11px] text-[#6B7280]">
               Child-safe picture cinema &amp; KidsFit

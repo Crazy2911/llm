@@ -31,6 +31,8 @@ class AgentEvent(BaseModel):
     severity: Severity = Severity.INFO
     node_ids: list[str] = Field(default_factory=list)
     domino_id: Optional[str] = None
+    family_id: Optional[str] = None
+    target_agent: Optional[str] = None
     trace_id: str = ""
     latency_ms: float = 0.0
     model_tier: str = "deterministic"

@@ -131,11 +131,25 @@ def extract_acoustic_features(audio_bytes: bytes) -> dict[str, float]:
     else:
         jitter = 1.8
 
+    # Additional prosodic urgency cues (inspired by Fraud-Call-Detection-main)
+    rms_all = np.sqrt(np.mean(samples**2)) + 1e-9
+    energy_peak = float(np.max(np.abs(samples)))
+    voiced_ratio = round(len(flatness_list) / max(1, n_frames), 4)
+    spectral_flux = (
+        round(float(np.mean(np.linalg.norm(np.diff(np.array(log_band_energies), axis=0), axis=1))), 4)
+        if len(log_band_energies) >= 2
+        else 0.0
+    )
+
     return {
         "spectral_flatness": round(spectral_flatness, 4),
         "mfcc_delta_variance": round(mfcc_delta_var, 4),
         "pitch_jitter_pct": round(jitter, 3),
         "hf_artifact_ratio": round(hf_artifact_ratio, 4),
+        "energy_peak": round(energy_peak, 4),
+        "energy_rms": round(float(rms_all), 4),
+        "voiced_ratio": voiced_ratio,
+        "spectral_flux": spectral_flux,
     }
 
 

@@ -6,19 +6,34 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { apiGet, apiPostForm, mediaUrl } from "@/lib/api";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 
+interface MemberOption {
+  id: string;
+  name: string;
+  role?: string;
+}
+
 interface Props {
   memberId: string;
   memberName: string;
+  members?: MemberOption[];
 }
 
-export function LabPulsePanel({ memberId, memberName }: Props) {
+export function LabPulsePanel({ memberId, memberName, members = [] }: Props) {
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(memberId);
   const [trends, setTrends] = useState<any>(null);
   const [selectedTest, setSelectedTest] = useState<string>("HbA1c");
   const [busy, setBusy] = useState(false);
   const [uploadResult, setUploadResult] = useState<any>(null);
 
+  useEffect(() => {
+    setSelectedMemberId(memberId);
+  }, [memberId]);
+
+  const activeMember = members.find((m) => m.id === selectedMemberId);
+  const activeMemberName = activeMember?.name || memberName;
+
   const loadTrends = () => {
-    apiGet<any>(`/api/labs/trends/${memberId}`)
+    apiGet<any>(`/api/labs/trends/${selectedMemberId}`)
       .then((res) => {
         setTrends(res);
         if (res.series?.length && !res.series.some((s: any) => s.test_name === selectedTest)) {
@@ -31,7 +46,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
   useEffect(() => {
     loadTrends();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memberId]);
+  }, [selectedMemberId]);
 
   const handleUploadLab = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -40,7 +55,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("member_id", memberId);
+      fd.append("member_id", selectedMemberId);
       const res = await apiPostForm<any>("/api/labs/upload", fd);
       setUploadResult(res);
       if (res.trends) setTrends(res.trends);
@@ -63,7 +78,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
             <Activity className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-[#1F2937]">LabPulse Biomarker Trends — {memberName}</h2>
+            <h2 className="text-lg font-bold text-[#1F2937]">LabPulse Biomarker Trends — {activeMemberName}</h2>
             <p className="text-xs text-[#6B7280]">
               Longitudinal lab tracking grounded in ICMR reference ranges + 1-Page Pre-Doctor Visit Brief PDF
             </p>
@@ -77,7 +92,7 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
             <input type="file" accept=".pdf,image/*" onChange={handleUploadLab} className="hidden" disabled={busy} />
           </label>
           <a
-            href={mediaUrl(`/api/labs/doctor-brief/${memberId}`)}
+            href={mediaUrl(`/api/labs/doctor-brief/${selectedMemberId}`)}
             target="_blank"
             rel="noreferrer"
             data-testid="download-doctor-brief-pdf"
@@ -88,6 +103,29 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
           </a>
         </div>
       </div>
+
+      {members.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-[#6B7280] mr-1">Viewing labs for:</span>
+          {members.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                setSelectedMemberId(m.id);
+                setUploadResult(null);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                selectedMemberId === m.id
+                  ? "bg-[#2E7D5B] text-white"
+                  : "border border-[#E7E0D6] bg-[#FAF8F5] text-[#4B5563] hover:border-[#2E7D5B]"
+              }`}
+            >
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {uploadResult?.error && (
         <div
@@ -125,33 +163,36 @@ export function LabPulsePanel({ memberId, memberName }: Props) {
               </span>
             )}
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {uploadResult.current_upload.biomarkers.map((b: any, i: number) => (
-              <div
-                key={`${b.test_name}-${i}`}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2"
-              >
-                <div>
-                  <div className="font-bold text-slate-900">{b.test_name}</div>
-                  {b.reference_range && (
-                    <div className="text-[10px] text-slate-500">Ref: {b.reference_range}</div>
-                  )}
-                </div>
-                <div className="text-right">
-                  <div className="font-mono font-extrabold text-[#0F766E]">
-                    {b.result_value ?? b.value} {b.unit}
+          {(uploadResult.patient_mismatch_warning ||
+            (trends?.series || []).some((s: any) => (s.points || []).length > 1)) && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {uploadResult.current_upload.biomarkers.map((b: any, i: number) => (
+                <div
+                  key={`${b.test_name}-${i}`}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900">{b.test_name}</div>
+                    {b.reference_range && (
+                      <div className="text-[10px] text-slate-500">Ref: {b.reference_range}</div>
+                    )}
                   </div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">{b.status}</div>
+                  <div className="text-right">
+                    <div className="font-mono font-extrabold text-[#0F766E]">
+                      {b.result_value ?? b.value} {b.unit}
+                    </div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">{b.status}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {!trends || (trends.series || []).length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#DDD5C7] bg-[#FAF8F5] p-6 text-center text-xs text-[#6B7280]">
-          No lab reports uploaded yet for {memberName}. Upload any blood/pathology PDF to plot chronological biomarker trends.
+          No lab reports uploaded yet for {activeMemberName}. Upload any blood/pathology PDF to plot chronological biomarker trends.
         </div>
       ) : (
         <>

@@ -242,6 +242,20 @@ export function SarkariPanel() {
               </div>
             </div>
 
+            {billAudit.policy_coverage?.policy_title && (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-100">
+                <div className="font-bold text-emerald-300">
+                  Insurance Policy Coverage Match: {billAudit.policy_coverage.policy_title}
+                  {billAudit.policy_coverage.coverage_inr > 0
+                    ? ` (Up to ₹${Number(billAudit.policy_coverage.coverage_inr).toLocaleString("en-IN")})`
+                    : ""}
+                </div>
+                <p className="mt-0.5 text-[11px] text-emerald-200">
+                  {billAudit.policy_coverage.coverage_summary}
+                </p>
+              </div>
+            )}
+
             {/* Itemized Hospital Bill Table */}
             {(billAudit.line_items || []).length > 0 && (
               <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80">

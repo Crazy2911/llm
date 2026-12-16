@@ -627,12 +627,20 @@ class MaskVaultAgent(BaseAgent):
         mime_type: str = "image/png",
     ) -> tuple[str, str, list[dict[str, Any]], str]:
         """Stage 1 (Local OCR + Indian Presidio) + Stage 2 (Gemini Vision Spatial Assist) with clean Stage 1 fallback."""
+        detected_mime = mime_type
+        if image_bytes.startswith(b"\xff\xd8\xff"):
+            detected_mime = "image/jpeg"
+        elif image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
+        elif image_bytes.startswith(b"RIFF") and b"WEBP" in image_bytes[:16]:
+            detected_mime = "image/webp"
+
         extra_boxes: list[dict[str, Any]] = []
         if settings.maskvault_vision_assist:
             try:
                 from services.gemini_service import gemini_service
 
-                spatial = await gemini_service.detect_spatial_pii_boxes(image_bytes, mime_type=mime_type)
+                spatial = await gemini_service.detect_spatial_pii_boxes(image_bytes, mime_type=detected_mime)
                 if spatial and spatial.boxes:
                     img = await asyncio.to_thread(lambda: Image.open(io.BytesIO(image_bytes)).convert("RGB"))
                     w, h = img.size

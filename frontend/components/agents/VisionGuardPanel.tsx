@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Activity, AlertOctagon, Box, Camera, CameraOff, Dumbbell, FileDown, FileVideo, MapPin, ShieldCheck, Upload } from "lucide-react";
 import { apiGet, apiPost, mediaUrl } from "@/lib/api";
 import { FallDetectorState } from "@/lib/pose/fallDetector";
-import { PostureTracker } from "@/lib/pose/posture";
+import { ExerciseId, PostureTracker } from "@/lib/pose/posture";
+import { getAuthProfile } from "@/lib/auth";
+import { resolvePersonaDisplay } from "@/lib/persona";
 import { useKutumbStore } from "@/lib/store";
 import { speakBrowserText } from "@/lib/tts";
 import { HouseRescueTwin } from "@/components/vision/HouseRescueTwin";
@@ -18,11 +20,14 @@ const POSE_CONNECTIONS: Array<[number, number]> = [
 export default function VisionGuardPanel() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
   const familyOverview = useKutumbStore((s) => s.familyOverview);
-  const isDemo = familyOverview?.is_demo !== false;
+  const persona = resolvePersonaDisplay(getAuthProfile() || familyOverview, familyOverview?.members);
+  const isDemo = persona.isDemo;
+  const elderCallName = persona.elderHonorific["en-IN"];
+  const emergencyName = persona.emergencyContactName;
   const livingArrangement: string = familyOverview?.living_arrangement || (isDemo ? "remote" : "co_located");
   const twinLabel =
     livingArrangement === "remote"
-      ? "Amma's Home Twin (Vijayawada Residence)"
+      ? `${persona.elderName}'s Home Twin`
       : "Shared Family House Twin";
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -46,6 +51,7 @@ export default function VisionGuardPanel() {
     "Select a local .mp4 or .webm clip to run frame-by-frame in-browser MediaPipe Pose fall detection."
   );
   const [mode, setMode] = useState<"fall_watch" | "posture">("fall_watch");
+  const [exercise, setExercise] = useState<ExerciseId>("squat");
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
@@ -366,7 +372,7 @@ export default function VisionGuardPanel() {
             if (fm.fallDetected) {
               setStatusMsg("POSSIBLE FALL DETECTED! Initiating KathaPulse 10s voice check...");
               speakBrowserText(
-                "Amma, are you okay? Say yes or I will alert Rahul in 10 seconds.",
+                `${elderCallName}, are you okay? Say yes or I will alert ${emergencyName} in 10 seconds.`,
                 "en-IN"
               );
               apiPost<any>("/api/vision/event", {
@@ -385,12 +391,15 @@ export default function VisionGuardPanel() {
                 .catch(() => {});
             }
           } else {
-            const pm = postureRef.current.evaluate(pose);
-            setTelemetry((prev) => ({
+            const pm = postureRef.current.evaluate(pose, nowMs);
+            setTelemetry((prev: any) => ({
               ...prev,
               repCount: pm.repCount,
-              kneeAngle: pm.kneeAngleDeg,
+              kneeAngle: pm.exercise === "bicep_curl" ? pm.elbowAngleDeg : pm.exercise === "arm_raise" ? pm.shoulderAngleDeg : pm.kneeAngleDeg,
               feedback: pm.feedback,
+              formScore: pm.formScore,
+              visibilityOk: pm.visibilityOk,
+              holdProgressPct: pm.holdProgressPct,
             }));
             if (pm.repIncremented) {
               speakBrowserText(`Rep ${pm.repCount}! Great form!`, "en-IN");
@@ -673,6 +682,22 @@ export default function VisionGuardPanel() {
             <Dumbbell className="h-3.5 w-3.5" />
             KidsFit / Rehab Posture
           </button>
+          {mode === "posture" && (
+            <select
+              value={exercise}
+              onChange={(e) => {
+                const ex = e.target.value as ExerciseId;
+                setExercise(ex);
+                postureRef.current.setExercise(ex);
+              }}
+              data-testid="posture-exercise-select"
+              className="rounded-lg border border-emerald-500/40 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-emerald-200"
+            >
+              <option value="squat">Squats (Knee &amp; Hip Hold)</option>
+              <option value="arm_raise">Overhead Arm Raises</option>
+              <option value="bicep_curl">Rehab Bicep Curls</option>
+            </select>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -745,12 +770,12 @@ export default function VisionGuardPanel() {
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
           <div className="text-[10px] text-slate-400">
-            {mode === "fall_watch" ? "Status" : "Fitness Reps"}
+            {mode === "fall_watch" ? "Status" : "Verified Reps · Form"}
           </div>
           <div className="text-sm font-bold text-emerald-300">
             {mode === "fall_watch"
               ? visionState?.status || "monitoring"
-              : `${telemetry.repCount} reps`}
+              : `${telemetry.repCount} reps${typeof (telemetry as any).formScore === "number" ? ` · ${(telemetry as any).formScore}%` : ""}`}
           </div>
         </div>
       </div>
@@ -771,7 +796,7 @@ export default function VisionGuardPanel() {
                 10-Second Spoken Welfare Check Active — Listening for &quot;YES&quot;
               </div>
               <div className="text-[11px] text-amber-100/90">
-                &quot;Amma, are you okay? Say YES or tap I&apos;m Fine — auto-escalates to RED ALERT + Doctor Brief at 0s.&quot;
+                &quot;{elderCallName}, are you okay? Say YES or tap I&apos;m Fine — auto-escalates to RED ALERT + Doctor Brief at 0s.&quot;
               </div>
             </div>
           </div>

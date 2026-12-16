@@ -422,7 +422,7 @@ export function FamilyHome() {
           <SmartDropzoneCard />
 
           {/* LabPulse Longitudinal Biomarker Trends + 1-Page Pre-Doctor Visit Brief PDF */}
-          <LabPulsePanel memberId={primaryElder.id} memberName={primaryElder.name} />
+          <LabPulsePanel memberId={primaryElder.id} memberName={primaryElder.name} members={members} />
 
           {/* Doctor-Visit Audio Scribe */}
           <AudioScribePanel memberId={primaryElder.id} />

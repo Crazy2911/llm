@@ -81,6 +81,11 @@ class MorningBriefingAgent:
             *weather_coros,
         )
 
+        from app.persona_utils import ist_time_slot, resolve_persona_names
+
+        slot_key, greet_map, title_map = ist_time_slot()
+        p_info = resolve_persona_names({"members": members, "family_name": family_name}, is_demo=is_demo)
+
         # Build concise human-readable briefing highlights
         highlights: list[dict[str, str]] = []
         if doses_data["total_doses"] > 0:
@@ -97,6 +102,14 @@ class MorningBriefingAgent:
                             else "."
                         )
                     ),
+                }
+            )
+        elif not is_demo:
+            highlights.append(
+                {
+                    "category": "Medications",
+                    "severity": "GREEN",
+                    "text": "No medicines scheduled yet — upload a prescription or log a doctor visit to start tracking.",
                 }
             )
         if labs_data.get("abnormal_alerts"):
@@ -143,17 +156,18 @@ class MorningBriefingAgent:
                 }
             )
 
-        # Ground morning recommendations in public RAG guidelines using rich clinical/diet/scheme terms
-        cond_terms = " ".join(
-            c for m in members for c in (m.get("conditions") or [])
-        ) or "Hypertension Type 2 Diabetes"
+        # Ground recommendations in public RAG guidelines using ONLY actual family conditions/meds when non-demo
+        cond_terms = " ".join(c for m in members for c in (m.get("conditions") or []))
         med_terms = " ".join(
             f"{m.get('generic_salt', '')} {m.get('brand_name', '')}"
             for m in (doses_data.get("medications") or [])[:4]
-        ) or "Furosemide Metformin Telmisartan"
+        )
+        if is_demo:
+            cond_terms = cond_terms or "Hypertension Type 2 Diabetes"
+            med_terms = med_terms or "Furosemide Metformin Telmisartan"
         rag_q = (
-            f"Daily Indian senior care precautions for {cond_terms} {med_terms} "
-            "ICMR-NIN low sodium hydration HbA1c glycemic target Ayushman Bharat Vaya Vandana"
+            f"Daily Indian senior care precautions for {cond_terms or 'senior wellness hydration'} {med_terms} "
+            "ICMR-NIN low sodium balanced diet Ayushman Bharat Vaya Vandana"
         )
         rag_res = await rag_engine.query(
             rag_q,
@@ -162,7 +176,17 @@ class MorningBriefingAgent:
             answer_language=bcp_lang,
         )
 
-        # Localize highlight categories & spoken summary cleanly for EN / TE / HI
+        # Localize highlight categories & time-synced spoken summary cleanly for EN / TE / HI
+        dose_phrase_te = (
+            f"ఈరోజు {doses_data['taken_doses']}/{doses_data['total_doses']} మందులు నమోదయ్యాయి, "
+            if doses_data["total_doses"] > 0
+            else "ఇంకా మందులు జతచేయబడలేదు, "
+        )
+        dose_phrase_hi = (
+            f"आज {doses_data['taken_doses']}/{doses_data['total_doses']} दवाइयाँ दर्ज हैं, "
+            if doses_data["total_doses"] > 0
+            else "अभी कोई दवाई दर्ज नहीं है, "
+        )
         if bcp_lang == "te-IN":
             cat_map = {
                 "Medications": "మందులు (Medications)",
@@ -174,7 +198,7 @@ class MorningBriefingAgent:
             for h in highlights:
                 h["category"] = cat_map.get(h["category"], h["category"].replace("Weather ·", "వాతావరణం ·"))
             spoken_summary = (
-                f"శుభోదయం {family_name}! ఈరోజు {doses_data['taken_doses']}/{doses_data['total_doses']} మందులు తీసుకున్నారు, "
+                f"{greet_map['te-IN']} {family_name}! {dose_phrase_te}"
                 f"{len(schemes)} ప్రభుత్వ పథకాలు అందుబాటులో ఉన్నాయి. "
                 + (f"{weather_list[0]['city']} ఉష్ణోగ్రత {weather_list[0]['temperature_c']}°C (AQI {weather_list[0]['us_aqi']})." if weather_list else "")
             )
@@ -189,12 +213,12 @@ class MorningBriefingAgent:
             for h in highlights:
                 h["category"] = cat_map.get(h["category"], h["category"].replace("Weather ·", "मौसम ·"))
             spoken_summary = (
-                f"सुप्रभात {family_name}! आज {doses_data['taken_doses']}/{doses_data['total_doses']} दवाइयाँ दर्ज हैं, "
+                f"{greet_map['hi-IN']} {family_name}! {dose_phrase_hi}"
                 f"{len(schemes)} सरकारी योजनाएँ पात्र हैं। "
                 + (f"{weather_list[0]['city']} तापमान {weather_list[0]['temperature_c']}°C (AQI {weather_list[0]['us_aqi']})।" if weather_list else "")
             )
         else:
-            spoken_summary = f"Good morning {family_name}! " + " ".join(h["text"] for h in highlights[:3])
+            spoken_summary = f"{greet_map['en-IN']} {family_name}! " + " ".join(h["text"] for h in highlights[:3])
 
         audio_url = None
         if include_audio:
@@ -203,9 +227,13 @@ class MorningBriefingAgent:
             audio_url = await _maybe_polly_tts(spoken_summary[:500], bcp_lang)
 
         return {
-            "generated_at": datetime.now().strftime("%Y-%m-%d 07:30"),
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "time_slot": slot_key,
+            "briefing_title": title_map.get(lang[:2] if lang[:2] in title_map else "en", "Family Briefing"),
+            "greeting": greet_map.get(bcp_lang, "Hello"),
             "family_id": family_id,
             "family_name": family_name,
+            "elder_name": p_info["elder_name"],
             "is_demo": is_demo,
             "language": bcp_lang,
             "spoken_summary": spoken_summary,

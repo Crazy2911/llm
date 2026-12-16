@@ -474,9 +474,17 @@ async def sarkari_bill_audit(
         sample = SAMPLE_DATA_DIR / "hospital_bill_sample.pdf"
         pdf_bytes = sample.read_bytes()
         fname = sample.name
-    res = await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=pdf_bytes, filename=fname)
     prof = resolve_request_profile(request)
-    if is_non_demo_session(prof) and prof is not None:
+    non_demo = is_non_demo_session(prof) and prof is not None
+    fam_id = str(prof["user_id"]) if non_demo else "demo_kanuru_family"
+    conds = [c for m in ((prof or {}).get("members") or []) for c in (m.get("conditions") or [])]
+    res = await sarkari_haq_agent.audit_hospital_bill(
+        pdf_bytes=pdf_bytes,
+        filename=fname,
+        family_id=fam_id,
+        member_conditions=conds or None,
+    )
+    if non_demo and prof is not None:
         iso = get_isolated_state(prof)
         iso["last_bill_audit"] = res
         save_isolated_state(prof["user_id"], iso)

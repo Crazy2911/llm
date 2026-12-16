@@ -202,13 +202,15 @@ class CareOpsKitchenAgent(BaseAgent):
                     domino_id=domino_id,
                 )
             elif not detected:
+                dbg = getattr(gemini_service, "last_error", "") or ""
                 reason = (
                     (ext.unreadable_reason if ext and ext.unreadable_reason else "")
                     or "Could not detect clear food items or labels in the uploaded fridge photo. Please upload a clearer photo or enter ingredients manually."
                 )
                 return {
                     "status": "extraction_failed",
-                    "error": reason,
+                    "error": f"{reason}" + (f" [{dbg}]" if dbg else ""),
+                    "debug_reason": dbg,
                     "detected_ingredients": [],
                     "safe_ingredients": [],
                     "blocked_allergens": [],

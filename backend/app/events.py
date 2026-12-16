@@ -56,6 +56,16 @@ class EventBus:
         self._last_ts_monotonic = now
         return round(delta, 1)
 
+    @staticmethod
+    def _is_visible_to(evt: AgentEvent, family_id: Optional[str]) -> bool:
+        if family_id and family_id != "demo_kanuru_family":
+            return evt.family_id == family_id
+        return evt.family_id in (None, "", "demo_kanuru_family")
+
+    def history_for_family(self, family_id: Optional[str] = None, limit: int = 100) -> list[AgentEvent]:
+        filtered = [evt for evt in self._history if self._is_visible_to(evt, family_id)]
+        return filtered[-limit:]
+
     async def publish(
         self,
         agent_name: str,
@@ -69,7 +79,12 @@ class EventBus:
         trace_id: Optional[str] = None,
         latency_ms: Optional[float] = None,
         model_tier: str = "deterministic",
+        family_id: Optional[str] = None,
+        target_agent: Optional[str] = None,
     ) -> AgentEvent:
+        meta = dict(metadata or {})
+        resolved_family_id = family_id or (str(meta.get("family_id")) if meta.get("family_id") else None)
+        resolved_target = target_agent or (str(meta.get("target_agent")) if meta.get("target_agent") else None)
         event = AgentEvent(
             id=f"evt_{uuid.uuid4().hex[:10]}",
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -80,10 +95,12 @@ class EventBus:
             severity=severity,
             node_ids=node_ids or [],
             domino_id=domino_id,
+            family_id=resolved_family_id,
+            target_agent=resolved_target,
             trace_id=trace_id or get_active_trace_id(domino_id),
             latency_ms=self._compute_latency(latency_ms),
             model_tier=model_tier,
-            metadata=metadata or {},
+            metadata=meta,
         )
         self._history.append(event)
         dead: list[asyncio.Queue[AgentEvent]] = []
@@ -109,7 +126,12 @@ class EventBus:
         trace_id: Optional[str] = None,
         latency_ms: Optional[float] = None,
         model_tier: str = "deterministic",
+        family_id: Optional[str] = None,
+        target_agent: Optional[str] = None,
     ) -> AgentEvent:
+        meta = dict(metadata or {})
+        resolved_family_id = family_id or (str(meta.get("family_id")) if meta.get("family_id") else None)
+        resolved_target = target_agent or (str(meta.get("target_agent")) if meta.get("target_agent") else None)
         event = AgentEvent(
             id=f"evt_{uuid.uuid4().hex[:10]}",
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -120,10 +142,12 @@ class EventBus:
             severity=severity,
             node_ids=node_ids or [],
             domino_id=domino_id,
+            family_id=resolved_family_id,
+            target_agent=resolved_target,
             trace_id=trace_id or get_active_trace_id(domino_id),
             latency_ms=self._compute_latency(latency_ms),
             model_tier=model_tier,
-            metadata=metadata or {},
+            metadata=meta,
         )
         self._history.append(event)
         for queue in list(self._subscribers):
@@ -133,16 +157,18 @@ class EventBus:
                 pass
         return event
 
-    async def subscribe(self, replay: int = 50) -> AsyncIterator[str]:
+    async def subscribe(self, replay: int = 50, family_id: Optional[str] = None) -> AsyncIterator[str]:
         queue: asyncio.Queue[AgentEvent] = asyncio.Queue(maxsize=256)
         self._subscribers.add(queue)
         try:
-            recent = list(self._history)[-replay:]
+            recent = self.history_for_family(family_id=family_id, limit=replay)
             for evt in recent:
                 yield f"id: {evt.id}\nevent: agent_event\ndata: {evt.model_dump_json()}\n\n"
             while True:
                 try:
                     evt = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    if not self._is_visible_to(evt, family_id):
+                        continue
                     yield f"id: {evt.id}\nevent: agent_event\ndata: {evt.model_dump_json()}\n\n"
                 except asyncio.TimeoutError:
                     heartbeat = json.dumps(

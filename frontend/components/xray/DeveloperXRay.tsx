@@ -39,6 +39,8 @@ export function DeveloperXRay() {
   const ragEval = useKutumbStore((s) => s.ragEval);
   const modelHealth = useKutumbStore((s) => s.modelHealth);
   const events = useKutumbStore((s) => s.events);
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
+  const isDemo = familyOverview?.is_demo !== false;
 
   const [simBusy, setSimBusy] = useState<string | null>(null);
   const [scamTelemetry, setScamTelemetry] = useState<any>(null);
@@ -56,6 +58,18 @@ export function DeveloperXRay() {
     .slice(-12)
     .map((e) => `${e.tool_used} ${e.agent_name}`.toLowerCase())
     .join(" ");
+
+  const handoffEvents = events
+    .filter(
+      (e) =>
+        Boolean(e.target_agent) ||
+        e.tool_used.includes("➔") ||
+        e.tool_used.includes("->") ||
+        e.detail.includes("➔")
+    )
+    .slice(-8)
+    .reverse();
+  const displayHandoffs = handoffEvents.length > 0 ? handoffEvents : events.slice(-6).reverse();
 
   const triggerPickupDelay = async () => {
     setSimBusy("delay");
@@ -140,14 +154,16 @@ export function DeveloperXRay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => resetDemo()}
-              data-testid="reset-demo-btn"
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset Demo
-            </button>
+            {isDemo && (
+              <button
+                onClick={() => resetDemo()}
+                data-testid="reset-demo-btn"
+                className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Demo
+              </button>
+            )}
             <button
               onClick={() => setXrayMode(false)}
               data-testid="close-xray-btn"
@@ -162,71 +178,138 @@ export function DeveloperXRay() {
 
       {/* Main Split Inspection Workspace */}
       <div className="mx-auto max-w-[1720px] space-y-4 p-4">
-        {/* Stage Demo Triggers & Quick Simulators */}
-        <StageDemoBar />
+        {/* Stage Demo Triggers & Quick Simulators (Demo Accounts Only) */}
+        {isDemo ? (
+          <>
+            <StageDemoBar />
 
-        <section
-          data-testid="xray-quick-simulators"
-          className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-              Quick Demo Triggers:
+            <section
+              data-testid="xray-quick-simulators"
+              className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                  Quick Demo Triggers:
+                </span>
+                <button
+                  type="button"
+                  onClick={triggerPickupDelay}
+                  disabled={simBusy !== null}
+                  data-testid="xray-sim-pickup-delay"
+                  className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  {simBusy === "delay" ? "Simulating..." : "Simulate Pickup Delay"}
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerScamSimulation}
+                  disabled={simBusy !== null}
+                  data-testid="xray-sim-scam-call"
+                  className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  {simBusy === "scam" ? "Scanning..." : "Simulate Scam Call"}
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerSpeechDrift}
+                  disabled={simBusy !== null}
+                  data-testid="xray-sim-speech-drift"
+                  className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {simBusy === "drift" ? "Running..." : "Simulate 14-Day Speech Drift"}
+                </button>
+              </div>
+
+              {/* Acoustic DSP Telemetry (moved cleanly out of consumer Health & Safety tab) */}
+              {scamTelemetry && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-[11px]">
+                  <span className="flex items-center gap-1 font-bold text-cyan-300">
+                    <Activity className="h-3.5 w-3.5" />
+                    Acoustic DSP:
+                  </span>
+                  <span>
+                    Spoof: <strong className="text-rose-300">{scamTelemetry.synthetic_voice_probability}%</strong>
+                  </span>
+                  <span>
+                    HF Vocoder Ratio:{" "}
+                    <strong className="text-cyan-300">{scamTelemetry.acoustic_features?.hf_artifact_ratio ?? "—"}</strong>
+                  </span>
+                  <span>
+                    Pitch Jitter:{" "}
+                    <strong className="text-violet-300">{scamTelemetry.acoustic_features?.pitch_jitter_pct ?? "—"}%</strong>
+                  </span>
+                  <span>
+                    Flatness:{" "}
+                    <strong className="text-amber-300">{scamTelemetry.acoustic_features?.spectral_flatness ?? "—"}</strong>
+                  </span>
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <section
+            data-testid="xray-live-family-banner"
+            className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-950/20 px-4 py-3"
+          >
+            <div className="flex items-center gap-2.5 text-xs text-emerald-200">
+              <Radio className="h-4 w-4 animate-pulse text-emerald-400" />
+              <span>
+                <strong>Live Family Telemetry</strong> — Tenant-isolated Multi-Agent Pipeline &amp; Internal A2A
+                Handoffs active for{" "}
+                <strong className="text-white">{familyOverview?.family_name || "Your Family"}</strong> (Demo
+                triggers hidden).
+              </span>
+            </div>
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+              ISOLATED TENANT STREAM
             </span>
-            <button
-              type="button"
-              onClick={triggerPickupDelay}
-              disabled={simBusy !== null}
-              data-testid="xray-sim-pickup-delay"
-              className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
-            >
-              <Clock className="h-3.5 w-3.5" />
-              {simBusy === "delay" ? "Simulating..." : "Simulate Pickup Delay"}
-            </button>
-            <button
-              type="button"
-              onClick={triggerScamSimulation}
-              disabled={simBusy !== null}
-              data-testid="xray-sim-scam-call"
-              className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              {simBusy === "scam" ? "Scanning..." : "Simulate Scam Call"}
-            </button>
-            <button
-              type="button"
-              onClick={triggerSpeechDrift}
-              disabled={simBusy !== null}
-              data-testid="xray-sim-speech-drift"
-              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {simBusy === "drift" ? "Running..." : "Simulate 14-Day Speech Drift"}
-            </button>
-          </div>
+          </section>
+        )}
 
-          {/* Acoustic DSP Telemetry (moved cleanly out of consumer Health & Safety tab) */}
-          {scamTelemetry && (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-[11px]">
-              <span className="flex items-center gap-1 font-bold text-cyan-300">
-                <Activity className="h-3.5 w-3.5" />
-                Acoustic DSP:
-              </span>
-              <span>
-                Spoof: <strong className="text-rose-300">{scamTelemetry.synthetic_voice_probability}%</strong>
-              </span>
-              <span>
-                HF Vocoder Ratio:{" "}
-                <strong className="text-cyan-300">{scamTelemetry.acoustic_features?.hf_artifact_ratio ?? "—"}</strong>
-              </span>
-              <span>
-                Pitch Jitter:{" "}
-                <strong className="text-violet-300">{scamTelemetry.acoustic_features?.pitch_jitter_pct ?? "—"}%</strong>
-              </span>
-              <span>
-                Flatness:{" "}
-                <strong className="text-amber-300">{scamTelemetry.acoustic_features?.spectral_flatness ?? "—"}</strong>
-              </span>
+        {/* Live Internal Agent-to-Agent Communication Timeline */}
+        <section data-testid="xray-a2a-handoffs" className="glass-card rounded-2xl p-4">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+              <Zap className="h-4 w-4" />
+              Live Internal Agent-to-Agent Communication ({displayHandoffs.length} Recent Handoffs)
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Inter-agent tool calls, clinical/policy checks &amp; cross-module sync
+            </span>
+          </div>
+          {displayHandoffs.length === 0 ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
+              Upload a prescription, hospital bill, lab report, or speak to trigger live inter-agent communication.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {displayHandoffs.map((evt) => (
+                <div
+                  key={evt.id}
+                  className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-bold text-cyan-300">
+                      {evt.agent_name}
+                      {evt.target_agent ? ` ➔ ${evt.target_agent}` : ""}
+                    </span>
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                      {evt.tool_used}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-200">{evt.detail}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                    {evt.model_tier && <span>tier={evt.model_tier}</span>}
+                    {typeof evt.latency_ms === "number" && evt.latency_ms > 0 && (
+                      <span>{evt.latency_ms.toFixed(0)}ms</span>
+                    )}
+                    {evt.trace_id && <span>trace={evt.trace_id.slice(0, 10)}</span>}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </section>

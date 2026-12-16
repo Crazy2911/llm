@@ -25,6 +25,8 @@ export interface AgentEvent {
   severity: "GREEN" | "AMBER" | "RED" | "INFO";
   node_ids: string[];
   domino_id?: string | null;
+  family_id?: string | null;
+  target_agent?: string | null;
   trace_id?: string;
   latency_ms?: number;
   model_tier?: string;

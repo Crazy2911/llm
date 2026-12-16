@@ -15,7 +15,8 @@ import {
   Volume2,
 } from "lucide-react";
 import { apiPost, apiPostForm, mediaUrl } from "@/lib/api";
-import { hydrateTokenFromQuery } from "@/lib/auth";
+import { getAuthProfile, hydrateTokenFromQuery, type AuthProfile } from "@/lib/auth";
+import { resolvePersonaDisplay } from "@/lib/persona";
 import { useKutumbStore } from "@/lib/store";
 import { useEventStream } from "@/lib/useEventStream";
 import {
@@ -30,62 +31,59 @@ import { ParentPinExitButton } from "@/components/kiosk/ParentPinModal";
 import { GroundedAnswer, GroundedRAGPayload } from "@/components/rag/GroundedAnswer";
 import { SmritiGuardAmmaHelper } from "@/components/smritiguard/SmritiGuardAmmaHelper";
 
-const GREETINGS: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
-  "en-IN":
-    "Namaste Amma! Tap the big green circle and say: Tell a story, Read my medicines, Check the weather, or Call for help.",
-  "hi-IN":
-    "नमस्ते अम्मा! बड़े हरे गोले को दबाएँ और बोलें: कहानी सुनाओ, दवाई बताओ, मौसम बताओ, या मदद बुलाओ।",
-  "te-IN":
-    "నమస్కారం అమ్మా! పెద్ద ఆకుపచ్చ బటన్ నొక్కి చెప్పండి: కథ చెప్తాను, మందులు చెప్పు, వాతావరణం చెప్పు, లేదా సహాయం కావాలి.",
-};
-
-const QUICK_TILES: Array<{
-  id: string;
-  label: Record<"en-IN" | "hi-IN" | "te-IN", string>;
-  transcript: Record<"en-IN" | "hi-IN" | "te-IN", string>;
-  icon: any;
-  style: string;
-}> = [
-  {
-    id: "story",
-    label: { "en-IN": "Tell Story", "hi-IN": "कहानी सुनाएँ", "te-IN": "కథ చెప్పు" },
-    transcript: {
-      "en-IN": "Record a bedtime story for Aarav",
-      "hi-IN": "आरव के लिए कहानी सुनाना है",
-      "te-IN": "ఆరవ్ కోసం కథ చెప్తాను",
-    },
-    icon: BookOpen,
-    style: "bg-[#0F766E] hover:bg-[#0D625C] text-white border-[#0F766E]",
-  },
-  {
-    id: "medicines",
-    label: { "en-IN": "My Medicines", "hi-IN": "मेरी दवाई", "te-IN": "నా మందులు" },
-    transcript: {
-      "en-IN": "Read my medicines for today",
-      "hi-IN": "आज की दवाई बताओ",
-      "te-IN": "ఈరోజు మందులు చెప్పు",
-    },
-    icon: Pill,
-    style: "bg-slate-800 hover:bg-slate-900 text-white border-slate-800",
-  },
-  {
-    id: "help",
-    label: { "en-IN": "Call for Help", "hi-IN": "मदद बुलाएँ", "te-IN": "సహాయం కావాలి" },
-    transcript: {
-      "en-IN": "Emergency help call Rahul right now",
-      "hi-IN": "मदद चाहिए राहुल को बुलाओ",
-      "te-IN": "సహాయం కావాలి రాహుల్‌కు ఫోన్ చేయండి",
-    },
-    icon: AlertTriangle,
-    style: "bg-[#DC2626] hover:bg-[#B91C1C] text-white border-[#DC2626]",
-  },
-];
-
 export function AmmaKiosk() {
   useEventStream();
 
   const ammaPhone = useKutumbStore((s) => s.ammaPhone);
+  const familyOverview = useKutumbStore((s) => s.familyOverview);
   const refreshAll = useKutumbStore((s) => s.refreshAll);
+
+  const [profile, setProfile] = useState<AuthProfile | null>(null);
+  const persona = resolvePersonaDisplay(profile || familyOverview, familyOverview?.members);
+  const honorific = persona.elderHonorific;
+  const childForPrompt = persona.hasChild ? ` for ${persona.childName}` : "";
+
+  const greetings: Record<"en-IN" | "hi-IN" | "te-IN", string> = {
+    "en-IN": `Namaste ${honorific["en-IN"]}! Tap the big green circle and say: Tell a story, Read my medicines, Check the weather, or Call for help.`,
+    "hi-IN": `नमस्ते ${honorific["hi-IN"]}! बड़े हरे गोले को दबाएँ और बोलें: कहानी सुनाओ, दवाई बताओ, मौसम बताओ, या मदद बुलाओ।`,
+    "te-IN": `నమస్కారం ${honorific["te-IN"]}! పెద్ద ఆకుపచ్చ బటన్ నొక్కి చెప్పండి: కథ చెప్తాను, మందులు చెప్పు, వాతావరణం చెప్పు, లేదా సహాయం కావాలి.`,
+  };
+
+  const quickTiles = [
+    {
+      id: "story",
+      label: { "en-IN": "Tell Story", "hi-IN": "कहानी सुनाएँ", "te-IN": "కథ చెప్పు" },
+      transcript: {
+        "en-IN": `Record a bedtime story${childForPrompt}`,
+        "hi-IN": "कहानी सुनाना है",
+        "te-IN": "కథ చెప్తాను",
+      },
+      icon: BookOpen,
+      style: "bg-[#0F766E] hover:bg-[#0D625C] text-white border-[#0F766E]",
+    },
+    {
+      id: "medicines",
+      label: { "en-IN": "My Medicines", "hi-IN": "मेरी दवाई", "te-IN": "నా మందులు" },
+      transcript: {
+        "en-IN": "Read my medicines for today",
+        "hi-IN": "आज की दवाई बताओ",
+        "te-IN": "ఈరోజు మందులు చెప్పు",
+      },
+      icon: Pill,
+      style: "bg-slate-800 hover:bg-slate-900 text-white border-slate-800",
+    },
+    {
+      id: "help",
+      label: { "en-IN": "Call for Help", "hi-IN": "मदद बुलाएँ", "te-IN": "సహాయం కావాలి" },
+      transcript: {
+        "en-IN": `Emergency help call ${persona.emergencyContactName} right now`,
+        "hi-IN": `मदद चाहिए ${persona.emergencyContactName} को बुलाओ`,
+        "te-IN": `సహాయం కావాలి ${persona.emergencyContactName} గారికి ఫోన్ చేయండి`,
+      },
+      icon: AlertTriangle,
+      style: "bg-[#DC2626] hover:bg-[#B91C1C] text-white border-[#DC2626]",
+    },
+  ];
 
   const [lang, setLang] = useState<"en-IN" | "hi-IN" | "te-IN">("en-IN");
   const [greeted, setGreeted] = useState(false);
@@ -93,7 +91,7 @@ export function AmmaKiosk() {
   const [recordingStory, setRecordingStory] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [spokenText, setSpokenText] = useState(GREETINGS["en-IN"]);
+  const [spokenText, setSpokenText] = useState(greetings["en-IN"]);
   const [activeAction, setActiveAction] = useState<string>("IDLE");
   const [voiceRagProof, setVoiceRagProof] = useState<GroundedRAGPayload | null>(null);
 
@@ -110,8 +108,10 @@ export function AmmaKiosk() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    // QR Pairing Safeguard: accept ?token=<signed_family_token> directly with zero login wall
-    hydrateTokenFromQuery().catch(() => {});
+    setProfile(getAuthProfile());
+    hydrateTokenFromQuery().then((p) => {
+      if (p) setProfile(p);
+    }).catch(() => {});
     const detachNav = attachGlobalVoiceNavGuards();
     return () => {
       detachNav();
@@ -136,11 +136,11 @@ export function AmmaKiosk() {
     }
   };
 
-  // Unlock browser autoplay on first tap and greet Amma warmly
+  // Unlock browser autoplay on first tap and greet elder warmly
   const unlockAndGreet = (targetLang = lang) => {
     if (!greeted) {
       setGreeted(true);
-      playAudible(GREETINGS[targetLang], null, targetLang);
+      playAudible(greetings[targetLang], null, targetLang);
     }
   };
 
@@ -159,8 +159,8 @@ export function AmmaKiosk() {
         },
         ctrl.signal
       );
-      if (res.action === "CLARIFY_INTENT" && transcript.trim().length >= 3) {
-        // Cross-Lingual Elder Voice RAG: Speak Telugu/Hindi -> Retrieve English -> Answer in Telugu/Hindi + Proof Card
+      if (res.action === "CLARIFY_INTENT" && transcript.trim().length >= 3 && /\?|\b(medicine|scheme|policy|bill|how|what|why|when|where|diabetes|bp)\b/i.test(transcript)) {
+        // Cross-Lingual Elder Voice RAG ONLY for genuine factual/document queries
         const ragResp = await apiPost<any>(
           "/api/voice/rag-ask",
           { question: transcript.trim(), language: l },
@@ -177,7 +177,7 @@ export function AmmaKiosk() {
       await refreshAll();
     } catch (err: any) {
       if (err?.name !== "AbortError") {
-        playAudible("Amma, please tap again gently.", null, l);
+        playAudible(`${honorific[l]}, please tap again gently.`, null, l);
       }
     } finally {
       releaseVoiceAbortController(ctrl);
@@ -196,7 +196,7 @@ export function AmmaKiosk() {
       fd.append("last_spoken", spokenText);
       const res = await apiPostForm<any>("/api/voice/route-audio", fd, ctrl.signal);
       const resolvedTx = String(res.resolved_transcript || "").trim();
-      if (res.action === "CLARIFY_INTENT" && resolvedTx.length >= 3) {
+      if (res.action === "CLARIFY_INTENT" && resolvedTx.length >= 3 && /\?|\b(medicine|scheme|policy|bill|how|what|why|when|where|diabetes|bp)\b/i.test(resolvedTx)) {
         // Cross-Lingual Elder Voice RAG: Speak Telugu/Hindi -> Retrieve English -> Answer in Telugu/Hindi + Proof Card
         const ragResp = await apiPost<any>(
           "/api/voice/rag-ask",
@@ -226,7 +226,7 @@ export function AmmaKiosk() {
     stopAllVoice();
     if (!greeted) {
       setGreeted(true);
-      playAudible(GREETINGS[lang], null, lang);
+      playAudible(greetings[lang], null, lang);
       return;
     }
 
@@ -345,10 +345,10 @@ export function AmmaKiosk() {
       setListeningCmd(true);
       setSpokenText(
         lang === "hi-IN"
-          ? "सुन रही हूँ अम्मा... बोलिए!"
+          ? `सुन रही हूँ ${honorific["hi-IN"]}... बोलिए!`
           : lang === "te-IN"
-          ? "వింటున్నాను అమ్మా... చెప్పండి!"
-          : "Listening warmly, Amma... speak now!"
+          ? `వింటున్నాను ${honorific["te-IN"]}... చెప్పండి!`
+          : `Listening warmly, ${honorific["en-IN"]}... speak now!`
       );
     } catch {
       setListeningCmd(false);
@@ -443,8 +443,9 @@ export function AmmaKiosk() {
       fd.append("language", lang);
       fd.append("duration_sec", String(Number(durSec.toFixed(2))));
       await apiPostForm("/api/kathapulse/story-audio", fd);
+      const childLabel = persona.hasChild ? `${persona.childName}'s` : "your family's";
       playAudible(
-        "Thank you Amma! Your real voice bedtime movie is now ready on Aarav's tablet!",
+        `Thank you ${honorific[lang]}! Your real voice bedtime movie is now ready on ${childLabel} storybook tablet!`,
         null,
         lang
       );
@@ -470,7 +471,7 @@ export function AmmaKiosk() {
       responded_ok: true,
       transcript: "Yes, I am okay",
     });
-    playAudible("So glad you are safe, Amma!", null, lang);
+    playAudible(`So glad you are safe, ${honorific[lang]}!`, null, lang);
     await refreshAll();
   };
 
@@ -525,7 +526,7 @@ export function AmmaKiosk() {
                 e.stopPropagation();
                 setLang(code);
                 setGreeted(true);
-                playAudible(GREETINGS[code], null, code);
+                playAudible(greetings[code], null, code);
               }}
               className={`rounded-2xl px-6 py-3 text-base font-extrabold transition ${
                 lang === code
@@ -616,12 +617,12 @@ export function AmmaKiosk() {
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                executeVoiceIntent("Emergency help call Rahul", lang);
+                executeVoiceIntent(`Emergency help call ${persona.emergencyContactName}`, lang);
               }}
               className="flex items-center justify-center gap-3 rounded-3xl bg-[#991B1B] py-6 text-2xl font-black text-white shadow-xl"
             >
               <PhoneCall className="h-8 w-8" />
-              CALL RAHUL
+              CALL {persona.emergencyContactName.toUpperCase()}
             </button>
           </div>
         )}
@@ -655,7 +656,7 @@ export function AmmaKiosk() {
 
         {/* 3 Oversized >7:1 High-Contrast Action Buttons (Zero Dashboard Clutter) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          {QUICK_TILES.map((tile) => {
+          {quickTiles.map((tile) => {
             const Icon = tile.icon;
             return (
               <button

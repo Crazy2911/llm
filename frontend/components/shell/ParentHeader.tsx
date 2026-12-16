@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { AuthProfile, clearAuthSession, getAuthProfile, hydrateTokenFromQuery } from "@/lib/auth";
+import { resolvePersonaDisplay } from "@/lib/persona";
 import { useKutumbStore } from "@/lib/store";
 import { stopAllVoice } from "@/lib/tts";
 import { PairDevicesModal } from "@/components/consumer/PairDevicesModal";
@@ -158,15 +159,30 @@ export function ParentHeader() {
                 </span>
               </div>
               <p className="truncate text-xs text-slate-500">
-                {profile?.is_demo === false
-                  ? `${profile.parent_name} · ${profile.city}${profile.state ? `, ${profile.state}` : ""}`
-                  : `${profile?.parent_name || "Rahul"} · Circle of care for Amma & Aarav`}
+                {(() => {
+                  const p = resolvePersonaDisplay(profile || familyOverview, familyOverview?.members);
+                  return p.circleSubtitle;
+                })()}
               </p>
             </div>
           </Link>
 
-          {/* Right: ONLY 2 Visible Controls — [⚙ More ▾] + [🔴 Emergency ICE] */}
-          <div className="flex shrink-0 items-center gap-2.5">
+          {/* Right: Compact X-Ray Toggle + [⚙ More ▾] + [🔴 Emergency ICE] */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setXrayMode(!xrayMode)}
+              data-testid="header-xray-toggle-btn"
+              title="Open Live Developer X-Ray & Inter-Agent Communication Stream"
+              className={`hidden items-center gap-1 rounded-full border px-3 py-2 text-xs font-bold shadow-xs transition sm:flex ${
+                xrayMode
+                  ? "border-slate-900 bg-slate-900 text-cyan-300"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-500" />
+              <span>X-Ray</span>
+            </button>
             {/* Consolidated More Menu */}
             <div className="relative" ref={menuRef}>
               <button
@@ -226,7 +242,7 @@ export function ParentHeader() {
                   >
                     <PhoneCall className="h-4 w-4 text-[#0F766E]" />
                     <div>
-                      <div>Amma&apos;s Voice Kiosk</div>
+                      <div>{resolvePersonaDisplay(profile || familyOverview, familyOverview?.members).elderKioskLabel}</div>
                       <div className="text-[10px] font-normal text-slate-500">/amma · Elder Voice OS</div>
                     </div>
                   </Link>
@@ -239,7 +255,7 @@ export function ParentHeader() {
                   >
                     <Film className="h-4 w-4 text-amber-600" />
                     <div>
-                      <div>Aarav&apos;s Storybook Tablet</div>
+                      <div>{resolvePersonaDisplay(profile || familyOverview, familyOverview?.members).childKioskLabel}</div>
                       <div className="text-[10px] font-normal text-slate-500">/aarav · Stories &amp; StudyBuddy</div>
                     </div>
                   </Link>

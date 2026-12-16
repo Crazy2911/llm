@@ -137,7 +137,254 @@ STATE_SCHEMES: list[dict[str, Any]] = [
             "Link Aadhaar-seeded bank account for monthly DBT.",
         ],
     },
+    {
+        "id": "scheme_kl_vavayomithram",
+        "title": "Kerala Vayomithram & Karunya Arogya Suraksha Padhathi (KASP)",
+        "authority": "Government of Kerala (Social Justice Dept)",
+        "official_url": "https://sjd.kerala.gov.in",
+        "target_group": "Grandparent",
+        "states": ["kerala", "kl"],
+        "min_age": 65,
+        "max_age": 120,
+        "income_cap": "Kerala resident seniors aged 65+",
+        "benefit": "Free doorstep geriatric clinics, free chronic-care medicines, palliative care & ₹5,00,000 KASP hospitalization cover.",
+        "checklist": [
+            "Register at your nearest Municipal Corporation / Panchayat Vayomithram unit with Aadhaar.",
+            "Collect free KASP health card via Akshaya e-center.",
+        ],
+    },
+    {
+        "id": "scheme_kl_vidyakiranam",
+        "title": "Kerala Vidyakiranam & e-Grantz Student Scholarship",
+        "authority": "Government of Kerala",
+        "official_url": "https://egrantz.kerala.gov.in",
+        "target_group": "Child",
+        "states": ["kerala", "kl"],
+        "min_age": 6,
+        "max_age": 18,
+        "income_cap": "Eligible Kerala school students",
+        "benefit": "Annual educational assistance, books allowance, and tuition support via Kerala e-Grantz DBT.",
+        "checklist": [
+            "Apply online on e-Grantz 3.0 portal via student school institution verification.",
+            "Attach Aadhaar and parent bank passbook.",
+        ],
+    },
+    {
+        "id": "scheme_gj_vavandana_niradhar",
+        "title": "Gujarat Vay Vandana / Niradhar Vridh Sahay & PMJAY-MA Yojana",
+        "authority": "Government of Gujarat",
+        "official_url": "https://esamajkalyan.gujarat.gov.in",
+        "target_group": "Grandparent",
+        "states": ["gujarat", "gj"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Gujarat resident senior citizens",
+        "benefit": "Monthly senior pension (₹1,000–₹1,250/month) + ₹10,00,000 PMJAY-MA Mukhyamantri Amrutum cashless health cover.",
+        "checklist": [
+            "Apply on e-Samaj Kalyan / Digital Gujarat portal with age proof and Aadhaar.",
+            "Verify PMJAY-MA family card at nearest Taluka/Civic Center.",
+        ],
+    },
+    {
+        "id": "scheme_rj_oldage_chiranjeevi",
+        "title": "Rajasthan Mukhyamantri Vridhjan Samman Pension & MAA Yojana",
+        "authority": "Government of Rajasthan",
+        "official_url": "https://ssp.rajasthan.gov.in",
+        "target_group": "Grandparent",
+        "states": ["rajasthan", "rj"],
+        "min_age": 58,
+        "max_age": 120,
+        "income_cap": "Jan Aadhaar linked Rajasthan seniors",
+        "benefit": "₹1,150+/month senior pension + up to ₹25,00,000 cashless hospitalization under Mukhyamantri Ayushman Arogya Yojana.",
+        "checklist": [
+            "Apply via e-Mitra or SSO Rajasthan with Jan Aadhaar card and bank details.",
+        ],
+    },
+    {
+        "id": "scheme_up_vridhavastha",
+        "title": "Uttar Pradesh Vridhavastha Pension Yojana (Senior Citizen)",
+        "authority": "Government of Uttar Pradesh",
+        "official_url": "https://sspy-up.gov.in",
+        "target_group": "Grandparent",
+        "states": ["uttar pradesh", "up"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Rural <= ₹46,080 / Urban <= ₹56,460",
+        "benefit": "₹1,000/month direct bank pension for UP senior citizens aged 60+.",
+        "checklist": [
+            "Apply on sspy-up.gov.in with Aadhaar, age certificate, and income certificate.",
+        ],
+    },
+    {
+        "id": "scheme_dl_oldage_pension",
+        "title": "Delhi Old Age Assistance Scheme (e-District Senior Pension)",
+        "authority": "Government of NCT of Delhi",
+        "official_url": "https://edistrict.delhigovt.nic.in",
+        "target_group": "Grandparent",
+        "states": ["delhi", "new delhi", "dl", "nct of delhi"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Family income <= ₹1,00,000/year (5+ yrs Delhi residence)",
+        "benefit": "₹2,000/month (age 60–69) or ₹2,500/month (age 70+) pension via DBT.",
+        "checklist": [
+            "Apply via Delhi e-District portal with 5-year residence proof, Aadhaar, and bank passbook.",
+        ],
+    },
+    {
+        "id": "scheme_wb_joy_bangla_swasthya",
+        "title": "West Bengal Swasthya Sathi & Old Age Pension",
+        "authority": "Government of West Bengal",
+        "official_url": "https://swasthyasathi.gov.in",
+        "target_group": "All",
+        "states": ["west bengal", "wb"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "West Bengal resident families",
+        "benefit": "₹5,00,000/year smart-card cashless secondary & tertiary health cover for the whole family + ₹1,000/month senior pension (60+).",
+        "checklist": [
+            "Submit Form B at Duare Sarkar camp or municipal office in the eldest woman member's name.",
+        ],
+    },
+    {
+        "id": "scheme_mp_samagra_pension",
+        "title": "Madhya Pradesh Samagra Social Security Senior Pension",
+        "authority": "Government of Madhya Pradesh",
+        "official_url": "https://socialsecurity.mp.gov.in",
+        "target_group": "Grandparent",
+        "states": ["madhya pradesh", "mp"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "MP Samagra ID holders aged 60+",
+        "benefit": "Monthly pension support + Ayushman Bharat MP cashless hospital care.",
+        "checklist": [
+            "Apply through local Gram Panchayat / Nagar Palika with Samagra ID and Aadhaar.",
+        ],
+    },
+    {
+        "id": "scheme_br_mukhyamantri_vridhjan",
+        "title": "Bihar Mukhyamantri Vridhjan Pension Yojana (MVPY)",
+        "authority": "Government of Bihar",
+        "official_url": "https://www.sspmis.bihar.gov.in",
+        "target_group": "Grandparent",
+        "states": ["bihar", "br"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Universal for Bihar residents 60+ (non-govt-pensioners)",
+        "benefit": "₹400/month (age 60–79) and ₹500/month (age 80+) universal senior pension via SSPMIS.",
+        "checklist": [
+            "Register on sspmis.bihar.gov.in with Voter ID, Aadhaar, and bank account.",
+        ],
+    },
+    {
+        "id": "scheme_or_madhu_babu",
+        "title": "Odisha Madhu Babu Pension Yojana & BSKY",
+        "authority": "Government of Odisha",
+        "official_url": "https://ssepd.odisha.gov.in",
+        "target_group": "Grandparent",
+        "states": ["odisha", "orissa", "or", "od"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Odisha domicile seniors 60+",
+        "benefit": "₹1,000–₹1,200/month pension + cashless healthcare cover in empanelled Odisha hospitals.",
+        "checklist": [
+            "Apply on SSEPD Odisha portal with Aadhaar and age proof.",
+        ],
+    },
+    {
+        "id": "scheme_pb_hr_senior",
+        "title": "Punjab & Haryana Old Age Samman Allowance",
+        "authority": "State Social Welfare Departments (PB / HR)",
+        "official_url": "https://saralharyana.gov.in",
+        "target_group": "Grandparent",
+        "states": ["punjab", "pb", "haryana", "hr"],
+        "min_age": 60,
+        "max_age": 120,
+        "income_cap": "Eligible resident seniors",
+        "benefit": "₹1,500/month (Punjab) / ₹3,000/month (Haryana) senior citizen Samman pension via DBT.",
+        "checklist": [
+            "Apply via Seva Kendra (Punjab) or Antyodaya Saral portal (Haryana) with Family ID / Aadhaar.",
+        ],
+    },
+    {
+        "id": "scheme_as_orunodoi_senior",
+        "title": "Assam / Northeast Orunodoi & Atal Amrit Abhiyan",
+        "authority": "Government of Assam",
+        "official_url": "https://sewasetu.assam.gov.in",
+        "target_group": "All",
+        "states": ["assam", "as", "meghalaya", "tripura", "manipur", "sikkim", "arunachal pradesh", "nagaland", "mizoram"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Eligible resident families",
+        "benefit": "Monthly DBT support (₹1,250/mo) + ₹5,00,000 critical-illness cashless cover.",
+        "checklist": [
+            "Apply via Sewa Setu portal or District Screening Committee with Aadhaar.",
+        ],
+    },
+    {
+        "id": "scheme_other_states_ut",
+        "title": "State Senior Citizen & AB-PMJAY Co-Branded Family Health Cover",
+        "authority": "State Health Agency (JH / CG / UK / HP / GA / JK / UT)",
+        "official_url": "https://beneficiary.nha.gov.in",
+        "target_group": "All",
+        "states": ["jharkhand", "jh", "chhattisgarh", "cg", "uttarakhand", "uk", "himachal pradesh", "hp", "goa", "ga", "jammu and kashmir", "jk", "chandigarh", "puducherry", "ladakh"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "State domicile residents (universal 70+ senior cover)",
+        "benefit": "₹5,00,000/year cashless inpatient coverage across state + national AB-PMJAY hospitals.",
+        "checklist": [
+            "Verify state Ayushman card status at beneficiary.nha.gov.in with Aadhaar OTP.",
+        ],
+    },
+    {
+        "id": "scheme_central_sukanya",
+        "title": "Sukanya Samriddhi Yojana (Girl Child Education & Future Fund)",
+        "authority": "Ministry of Finance, Government of India",
+        "official_url": "https://www.indiapost.gov.in",
+        "target_group": "Child",
+        "gender": "female",
+        "states": [],
+        "min_age": 0,
+        "max_age": 10,
+        "income_cap": "All Indian girl children under age 10 (Section 80C exempt)",
+        "benefit": "8.2% tax-free compounded government interest with EEE tax exemption for higher education.",
+        "checklist": [
+            "Open account at any India Post Office or public sector bank with child's birth certificate & parent KYC.",
+        ],
+    },
 ]
+
+_STATE_CODE_MAP: dict[str, str] = {
+    "ap": "andhra pradesh",
+    "ts": "telangana",
+    "tg": "telangana",
+    "ka": "karnataka",
+    "tn": "tamil nadu",
+    "mh": "maharashtra",
+    "kl": "kerala",
+    "gj": "gujarat",
+    "rj": "rajasthan",
+    "up": "uttar pradesh",
+    "mp": "madhya pradesh",
+    "br": "bihar",
+    "wb": "west bengal",
+    "or": "odisha",
+    "od": "odisha",
+    "pb": "punjab",
+    "hr": "haryana",
+    "dl": "delhi",
+    "as": "assam",
+    "jh": "jharkhand",
+    "cg": "chhattisgarh",
+    "uk": "uttarakhand",
+    "hp": "himachal pradesh",
+    "ga": "goa",
+    "jk": "jammu and kashmir",
+}
+
+
+def _normalize_state_name(raw_state: str) -> str:
+    low = (raw_state or "").strip().lower()
+    return _STATE_CODE_MAP.get(low, low)
 
 
 def _clean_bullet(step: str) -> str:
@@ -182,28 +429,34 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                         "name": m.get("name", "Family Member"),
                         "role": str(m.get("role", "elder")).lower(),
                         "age": int(m.get("age", 65)),
-                        "state": str(m.get("state", "")).strip(),
+                        "gender": str(m.get("gender", "")).lower(),
+                        "state": _normalize_state_name(str(m.get("state", ""))).title() if str(m.get("state", "")).strip() else "",
                     }
                 )
         elif is_demo:
             savitri = self.kg.get_node("grandparent_savitri") or {"name": "Savitri Devi", "age": 72}
             aarav = self.kg.get_node("child_aarav") or {"name": "Aarav", "age": 7}
             profiles = [
-                {"name": savitri.get("name", "Savitri Devi"), "role": "elder", "age": int(savitri.get("age", 72)), "state": "Andhra Pradesh"},
-                {"name": aarav.get("name", "Aarav"), "role": "child", "age": int(aarav.get("age", 7)), "state": "Karnataka"},
-                {"name": "Rahul (Caregiver)", "role": "caregiver", "age": 34, "state": "Karnataka"},
+                {"name": savitri.get("name", "Savitri Devi"), "role": "elder", "age": int(savitri.get("age", 72)), "gender": "female", "state": "Andhra Pradesh"},
+                {"name": aarav.get("name", "Aarav"), "role": "child", "age": int(aarav.get("age", 7)), "gender": "male", "state": "Karnataka"},
+                {"name": "Rahul (Caregiver)", "role": "caregiver", "age": 34, "gender": "male", "state": "Karnataka"},
             ]
 
         for s in all_schemes:
             group = str(s.get("target_group", "Grandparent"))
-            s_states = [st.lower() for st in (s.get("states") or [])]
+            s_states = [_normalize_state_name(st) for st in (s.get("states") or [])]
+            req_gender = str(s.get("gender") or "").strip().lower()
             min_age = int(s.get("min_age", 0))
             max_age = int(s.get("max_age", 120))
 
             for prof in profiles:
                 p_role = prof["role"]
                 p_age = prof["age"]
-                p_state = prof["state"].lower()
+                p_gender = str(prof.get("gender") or "").lower()
+                p_state = _normalize_state_name(prof["state"])
+
+                if req_gender and p_gender and req_gender != p_gender:
+                    continue
 
                 # State filter (national schemes have empty s_states -> match all states!)
                 if s_states and p_state and p_state != "all india":
@@ -409,7 +662,11 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         pdf_bytes: bytes,
         filename: str = "hospital_bill_sample.pdf",
         domino_id: Optional[str] = None,
+        family_id: str = "demo_kanuru_family",
+        member_conditions: Optional[list[str]] = None,
     ) -> dict[str, Any]:
+        from agents.kutumbvault import kutumbvault_agent
+        from app.events import event_bus
         from services.gemini_service import gemini_service
 
         raw_text = await providers.ocr.extract_text(pdf_bytes, filename)
@@ -708,7 +965,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         ingested_bill = await ingest_document_zero_pii(
             raw_text=redaction.redacted_text,
             filename=filename,
-            family_id="demo_kanuru_family",
+            family_id=family_id,
             corpus_type="hospital_bill",
             effective_date=extracted_bill_date or None,
         )
@@ -719,11 +976,35 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         )
         rag_g = await rag_engine.query(
             bill_q,
-            family_id="demo_kanuru_family",
+            family_id=family_id,
             corpus_types=["hospital_bill", "billing_rates"],
             namespaces=["irdai_circulars", "uploaded_docs"],
             doc_id=ingested_bill.get("doc_id"),
             pii_scrubbed=len(redaction.entities_masked),
+        )
+
+        # Cross-Agent Handoff: BillAudit -> KutumbVault Insurance Coverage & Disease Alignment
+        policy_coverage = kutumbvault_agent.match_policy_for_bill(
+            family_id=family_id,
+            bill_text=redaction.redacted_text,
+            member_conditions=member_conditions,
+        )
+        await event_bus.publish(
+            agent_name="BillAudit",
+            tool_used="MaskVault ➔ BillAudit ➔ KutumbVault",
+            detail=(
+                f"Audited '{hospital_name or filename}': flagged {len(flagged_items)} item(s) saving ₹{savings_inr:,}."
+                + (
+                    f" Matched Policy: {policy_coverage['policy_title']} (Cover ₹{policy_coverage['coverage_inr']:,})."
+                    if policy_coverage
+                    else " No active insurance policy matched yet."
+                )
+            ),
+            severity=Severity.AMBER if flagged_items else Severity.GREEN,
+            family_id=family_id,
+            target_agent="KutumbVault",
+            domino_id=domino_id,
+            model_tier="cross-agent:billaudit+vault",
         )
 
         result = {
@@ -740,6 +1021,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             "overcharges": overcharges,
             "flagged_items": flagged_items,
             "insurance_exclusions": exclusions,
+            "policy_coverage": policy_coverage,
             "redaction_masked_count": len(redaction.entities_masked),
             "rag_grounding": rag_g.model_dump(),
         }

@@ -353,6 +353,22 @@ export function SmartDropzoneCard() {
                   )}
                 </div>
               </div>
+              {output.result.policy_coverage?.policy_title && (
+                <div
+                  data-testid="bill-policy-coverage-match"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-950"
+                >
+                  <div className="font-bold text-[#2E7D5B]">
+                    Active Insurance Match: {output.result.policy_coverage.policy_title}
+                    {output.result.policy_coverage.coverage_inr > 0
+                      ? ` (Covered up to ₹${Number(output.result.policy_coverage.coverage_inr).toLocaleString("en-IN")})`
+                      : ""}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-emerald-900">
+                    {output.result.policy_coverage.coverage_summary}
+                  </p>
+                </div>
+              )}
               {(output.result.flagged_items || []).slice(0, 5).map((f: any, idx: number) => (
                 <div
                   key={idx}

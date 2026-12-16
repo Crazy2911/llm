@@ -15,6 +15,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { apiGet, mediaUrl } from "@/lib/api";
+import { getIstTimeGreeting } from "@/lib/persona";
 import { playManagedAudio, speakBrowserText, stopAllVoice } from "@/lib/tts";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 
@@ -66,6 +67,21 @@ export function MorningBriefingCard() {
 
   const highlights: any[] = briefing?.highlights || [];
   const alertCount = highlights.filter((h) => h.severity === "AMBER" || h.severity === "RED").length;
+  const istTime = getIstTimeGreeting();
+  const titleText =
+    lang === "te"
+      ? briefing?.time_slot === "evening"
+        ? "సాయంత్రపు నివేదిక"
+        : briefing?.time_slot === "afternoon"
+        ? "మధ్యాహ్న నివేదిక"
+        : "కుటుంబ నివేదిక"
+      : lang === "hi"
+      ? briefing?.time_slot === "evening"
+        ? "शाम की जानकारी"
+        : briefing?.time_slot === "afternoon"
+        ? "दोपहर की जानकारी"
+        : "परिवार जानकारी"
+      : briefing?.briefing_title || istTime.briefingTitle;
 
   // Concise 1-line TL;DR (does NOT repeat the 6 cards word-for-word!)
   const tldr =
@@ -93,7 +109,7 @@ export function MorningBriefingCard() {
             <Sun className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-base font-bold text-slate-900">Morning Briefing</h2>
+            <h2 className="text-base font-bold text-slate-900">{titleText}</h2>
             <p data-testid="briefing-spoken-summary" className="truncate text-xs text-slate-600">
               {tldr}
             </p>

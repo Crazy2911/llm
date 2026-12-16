@@ -32,7 +32,13 @@ export class FallDetectorState {
     const rSh = landmarks[12];
     const lHip = landmarks[23];
     const rHip = landmarks[24];
-    if (!lSh || !rSh || !lHip || !rHip) {
+    const jointsOk =
+      lSh && rSh && lHip && rHip &&
+      (lSh.visibility ?? 1) >= 0.45 &&
+      (rSh.visibility ?? 1) >= 0.45 &&
+      (lHip.visibility ?? 1) >= 0.45 &&
+      (rHip.visibility ?? 1) >= 0.45;
+    if (!jointsOk) {
       return {
         torsoAngleDeg: 0,
         bboxAspectRatio: 0.5,

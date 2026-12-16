@@ -27,7 +27,7 @@ _BIOMARKER_SPECS: list[tuple[str, str, re.Pattern[str], Optional[re.Pattern[str]
     (
         "Hemoglobin",
         "g/dL",
-        re.compile(r"\b(?:hemoglobin|haemoglobin|hb)\b", re.I),
+        re.compile(r"\bhemoglobin\s*\(\s*hb\s*\)|\b(?:hemoglobin|haemoglobin|hb)\b", re.I),
         re.compile(r"\b(?:hba1c|glycosylated|glycated)\b", re.I),
         12.0,
         16.5,
@@ -35,9 +35,14 @@ _BIOMARKER_SPECS: list[tuple[str, str, re.Pattern[str], Optional[re.Pattern[str]
 ]
 
 _REF_RANGE_STRIP_RE = re.compile(
-    r"\(\s*\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\s*\)|"
+    r"\(\s*[<>≤≥]?\s*\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*\)|"
     r"\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\b|"
     r"[<>≤≥]\s*\d+(?:\.\d+)?"
+)
+
+_UNIT_STRIP_RE = re.compile(
+    r"\bmL/min/1\.73\s*m2\b|\b1\.73\s*m2\b|\bmg/dL\b|\bg/dL\b|\bng/mL\b|\bpg/mL\b|\bmIU/L\b|\buIU/mL\b|\bmmol/L\b|\bIU/L\b",
+    re.I,
 )
 
 
@@ -112,6 +117,7 @@ def extract_labs_deterministic(text: str, doc_name: str, report_date: str = "") 
             ref_range = m_ref.group(1).strip() if m_ref else f"{low}-{high}"
 
             tail_no_ref = _REF_RANGE_STRIP_RE.sub(" ", tail)
+            tail_no_ref = _UNIT_STRIP_RE.sub(" ", tail_no_ref)
             m_val = re.search(r"[:\s|=-]*(\d+(?:\.\d+)?)", tail_no_ref)
             if not m_val:
                 continue
@@ -210,12 +216,17 @@ class LabPulseAgent:
                     }
                 )
         else:
-            # Deterministic line-aware fallback on clean extracted text
+            # Deterministic line-aware fallback on full OCR/text (scrubbed in memory before parsing)
+            from app.agents.maskvault import maskvault_agent
             from app.providers.factory import providers
 
-            raw_ocr = ingested["redacted_text_preview"]
+            unmasked_text = await providers.ocr.extract_text(file_bytes, filename)
+            raw_ocr = (
+                maskvault_agent.redact_text_sync(unmasked_text).redacted_text
+                if unmasked_text.strip()
+                else ingested["redacted_text_preview"]
+            )
             if not extracted_patient:
-                unmasked_text = await providers.ocr.extract_text(file_bytes, filename)
                 extracted_patient = _extract_patient_name_from_text(unmasked_text) or _extract_patient_name_from_text(raw_ocr)
             if raw_ocr.strip():
                 extracted_rows = extract_labs_deterministic(raw_ocr, filename, report_date=report_date)
@@ -223,6 +234,7 @@ class LabPulseAgent:
                     report_date = extracted_rows[0]["test_date"]
 
         if not extracted_rows:
+            dbg = getattr(gemini_service, "last_error", "") or ""
             return {
                 "doc_name": clean_title,
                 "pii_scrubbed": ingested["pii_scrubbed"],
@@ -234,7 +246,9 @@ class LabPulseAgent:
                     "biomarkers": [],
                 },
                 "patient_mismatch_warning": None,
-                "error": f"Could not extract structured biomarkers from {filename}. Ensure a clear lab report PDF/image.",
+                "error": f"Could not extract structured biomarkers from {filename}. Ensure a clear lab report PDF/image."
+                + (f" [{dbg}]" if dbg else ""),
+                "debug_reason": dbg,
                 "before_image_b64": ingested.get("before_image_b64"),
                 "after_image_b64": ingested.get("after_image_b64"),
                 "trends": await self.get_trends(family_id=family_id, member_id=member_id),
@@ -365,7 +379,18 @@ class LabPulseAgent:
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
         raw_labs = sqlite_store.list_lab_results(family_id, member_id)
-        meds = sqlite_store.list_medications(family_id, member_id if member_id != "all" else None)
+        raw_meds = sqlite_store.list_medications(family_id, member_id if member_id != "all" else None)
+        # Deduplicate Section 2 by normalized (brand_root, generic_salt, dosage), keeping the most recent record
+        meds_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for m in sorted(raw_meds, key=lambda x: str(x.get("updated_at") or "")):
+            brand_tok = re.sub(r"[^a-z0-9]+", "", str(m.get("brand_name") or "").lower().split()[0]) if str(m.get("brand_name") or "").strip() else ""
+            salt_tok = str(m.get("generic_salt") or "").strip().lower()
+            dose_tok = re.sub(r"\s+", "", str(m.get("dosage") or "").strip().lower())
+            if not dose_tok:
+                dm = re.search(r"\b(\d+(?:\.\d+)?\s?(?:mg|mcg|g))\b", str(m.get("brand_name") or ""), re.I)
+                dose_tok = re.sub(r"\s+", "", dm.group(1).lower()) if dm else ""
+            meds_by_key[(brand_tok, salt_tok, dose_tok)] = m
+        meds = list(meds_by_key.values())
         cog_logs = sqlite_store.list_cognitive_logs(family_id, member_id if member_id != "all" else None)
 
         # Deduplicate biomarker rows by (date, test_name, rounded_value, readable_source)

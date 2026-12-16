@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
@@ -8,14 +9,17 @@ import time
 from typing import Any, Optional, Type, TypeVar
 
 import numpy as np
+from PIL import Image
 from pydantic import BaseModel
 
 from app.config import settings
 from services.schemas import (
+    ConsultationScribeExtraction,
     DocumentClassification,
     FridgeVisionExtraction,
     HospitalBillExtraction,
     LabReportExtraction,
+    PolicyVaultExtraction,
     SpatialPIIResponse,
 )
 
@@ -35,6 +39,38 @@ class GeminiService:
     def __init__(self) -> None:
         self._client = None
         self._cooldown_until: float = 0.0
+        self.last_error: str = ""
+
+    def _record_error(self, context: str, exc: Exception) -> str:
+        msg = str(exc)
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            concise = f"Gemini quota exceeded (429 RESOURCE_EXHAUSTED) during {context}"
+        elif "404" in msg or "NOT_FOUND" in msg:
+            concise = f"Gemini model unavailable (404 NOT_FOUND) during {context}"
+        elif "API_KEY" in msg.upper() or "403" in msg or "401" in msg:
+            concise = f"Gemini API key invalid/unauthorized during {context}"
+        else:
+            concise = f"{type(exc).__name__} during {context}: {msg[:180]}"
+        self.last_error = concise
+        logger.exception("Gemini %s failed: %s", context, concise)
+        return concise
+
+    @staticmethod
+    def _prepare_image_bytes(media_bytes: bytes, mime_type: str) -> tuple[bytes, str]:
+        """Convert image uploads to bounded RGB JPEG bytes (max side <= 1600px) so Vision handles RGBA/large PNGs cleanly."""
+        if not media_bytes or not (mime_type or "").lower().startswith("image/"):
+            return media_bytes, mime_type
+        try:
+            img = Image.open(io.BytesIO(media_bytes)).convert("RGB")
+            w, h = img.size
+            if max(w, h) > 1600:
+                scale = 1600.0 / float(max(w, h))
+                img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=90)
+            return buf.getvalue(), "image/jpeg"
+        except Exception:
+            return media_bytes, mime_type
 
     @property
     def is_configured(self) -> bool:
@@ -46,10 +82,14 @@ class GeminiService:
     def _trip_cooldown_if_unavailable(self, exc: Exception) -> None:
         msg = str(exc)
         if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-            self._cooldown_until = time.monotonic() + 45.0
+            self._cooldown_until = time.monotonic() + 20.0
 
     def _get_client(self, ignore_cooldown: bool = False):
-        if not self.is_configured or (not ignore_cooldown and self._in_cooldown()):
+        if not self.is_configured:
+            self.last_error = "Missing GEMINI_API_KEY in environment"
+            return None
+        if not ignore_cooldown and self._in_cooldown():
+            self.last_error = "Gemini temporarily in cooldown after rate-limit/503"
             return None
         if self._client is None:
             from google import genai
@@ -148,12 +188,14 @@ class GeminiService:
         if client is None:
             return None
 
-        def _call() -> Optional[dict[str, Any]]:
+        norm_bytes, norm_mime = self._prepare_image_bytes(media_bytes or b"", mime_type or "")
+
+        def _call(model_name: str) -> Optional[dict[str, Any]]:
             from google.genai import types
 
             parts: list[Any] = [prompt]
-            if media_bytes and mime_type:
-                parts.append(types.Part.from_bytes(data=media_bytes, mime_type=mime_type))
+            if norm_bytes and norm_mime:
+                parts.append(types.Part.from_bytes(data=norm_bytes, mime_type=norm_mime))
 
             cfg_kwargs: dict[str, Any] = {
                 "temperature": temperature,
@@ -165,18 +207,29 @@ class GeminiService:
                 cfg_kwargs["response_schema"] = response_schema
 
             resp = client.models.generate_content(
-                model=settings.gemini_model,
+                model=model_name,
                 contents=parts,
                 config=types.GenerateContentConfig(**cfg_kwargs),
             )
             parsed = self._extract_json(getattr(resp, "text", "") or "")
-            return parsed if isinstance(parsed, dict) else None
+            if isinstance(parsed, dict):
+                self.last_error = ""
+                return parsed
+            return None
 
         try:
-            return await asyncio.wait_for(asyncio.to_thread(_call), timeout=12.0)
+            return await asyncio.wait_for(asyncio.to_thread(_call, settings.gemini_model), timeout=14.0)
         except Exception as exc:
+            msg = str(exc)
+            if ("404" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg) and settings.gemini_model != settings.gemini_vision_model:
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(_call, settings.gemini_vision_model), timeout=14.0
+                    )
+                except Exception as exc2:
+                    exc = exc2
             self._trip_cooldown_if_unavailable(exc)
-            logger.warning("Gemini analyze_multimodal_json failed (%s): %s", type(exc).__name__, exc)
+            self._record_error("analyze_multimodal_json", exc)
             return None
 
     async def analyze_multimodal_pydantic(
@@ -195,13 +248,14 @@ class GeminiService:
             return None
 
         target_model = model_override or settings.gemini_vision_model
+        norm_bytes, norm_mime = self._prepare_image_bytes(media_bytes or b"", mime_type or "")
 
         def _call(model_name: str) -> Optional[TModel]:
             from google.genai import types
 
             parts: list[Any] = [prompt]
-            if media_bytes and mime_type:
-                parts.append(types.Part.from_bytes(data=media_bytes, mime_type=mime_type))
+            if norm_bytes and norm_mime:
+                parts.append(types.Part.from_bytes(data=norm_bytes, mime_type=norm_mime))
 
             cfg_kwargs: dict[str, Any] = {
                 "temperature": temperature,
@@ -218,25 +272,35 @@ class GeminiService:
             )
             parsed_obj = getattr(resp, "parsed", None)
             if isinstance(parsed_obj, pydantic_model):
+                self.last_error = ""
                 return parsed_obj
             raw_json = self._extract_json(getattr(resp, "text", "") or "")
             if isinstance(raw_json, dict):
+                self.last_error = ""
                 return pydantic_model.model_validate(raw_json)
+            if isinstance(raw_json, list):
+                if len(raw_json) == 1 and isinstance(raw_json[0], dict):
+                    self.last_error = ""
+                    return pydantic_model.model_validate(raw_json[0])
+                list_fields = [k for k, f in pydantic_model.model_fields.items() if "list" in str(f.annotation)]
+                if list_fields:
+                    self.last_error = ""
+                    return pydantic_model.model_validate({list_fields[0]: raw_json})
             return None
 
         try:
-            return await asyncio.wait_for(asyncio.to_thread(_call, target_model), timeout=15.0)
+            return await asyncio.wait_for(asyncio.to_thread(_call, target_model), timeout=16.0)
         except Exception as exc:
             msg = str(exc)
             if ("404" in msg or "NOT_FOUND" in msg) and target_model != "gemini-3.5-flash-lite":
                 try:
                     return await asyncio.wait_for(
-                        asyncio.to_thread(_call, "gemini-3.5-flash-lite"), timeout=15.0
+                        asyncio.to_thread(_call, "gemini-3.5-flash-lite"), timeout=16.0
                     )
                 except Exception as exc2:
                     exc = exc2
             self._trip_cooldown_if_unavailable(exc)
-            logger.warning("Gemini analyze_multimodal_pydantic (%s) failed (%s): %s", pydantic_model.__name__, type(exc).__name__, exc)
+            self._record_error(f"analyze_multimodal_pydantic({pydantic_model.__name__})", exc)
             return None
 
     async def classify_document_upload(
@@ -294,20 +358,63 @@ class GeminiService:
         text_hint: str = "",
     ) -> Optional[LabReportExtraction]:
         prompt = (
-            "Extract all clinical lab test rows accurately from this Indian pathology/lab report.\n"
+            "Extract EVERY clinical lab test row accurately from this Indian pathology/lab report table.\n"
             "Rules:\n"
-            "- Put the patient's numeric observed result in `result_value` (NEVER put the reference range value there).\n"
-            "- Put the printed reference range string in `reference_range` (e.g. '0.7 - 1.3').\n"
+            "- Extract ALL rows present in the table (HbA1c, Fasting Glucose, Hemoglobin (Hb), Total Cholesterol, LDL Cholesterol, HDL Cholesterol, Triglycerides, Serum Creatinine, eGFR, TSH, Vitamin D, Vitamin B12).\n"
+            "- Put the patient's numeric observed result in `result_value` (NEVER put the reference range OR unit numbers like `1.73` or `3` from `mL/min/1.73m2` into `result_value` — e.g. `eGFR 68 mL/min/1.73m2` MUST give `result_value: 68`).\n"
+            "- Put the printed reference range string in `reference_range` (e.g. '0.7 - 1.3', '> 60').\n"
             "- Keep `HbA1c` / `Glycosylated Hemoglobin` distinct from `Hemoglobin`.\n"
-            "- Include Total Cholesterol, HDL Cholesterol, LDL Cholesterol, Triglycerides, Creatinine, eGFR, Fasting Glucose, TSH, Vitamin D, Vitamin B12, Hemoglobin whenever present.\n"
             "- Extract `patient_name`, `report_date` (YYYY-MM-DD), and `lab_name`."
-            + (f"\nOCR text:\n{text_hint[:2500]}" if text_hint.strip() else "")
+            + (f"\nOCR text hint:\n{text_hint[:2500]}" if text_hint.strip() else "")
         )
         return await self.analyze_multimodal_pydantic(
             prompt=prompt,
             pydantic_model=LabReportExtraction,
             media_bytes=file_bytes,
             mime_type=mime_type,
+            temperature=0.0,
+        )
+
+    async def extract_policy_document(
+        self,
+        file_bytes: Optional[bytes],
+        mime_type: str,
+        text_hint: str = "",
+    ) -> Optional[PolicyVaultExtraction]:
+        prompt = (
+            "Extract structured Indian insurance or legal vault metadata from this uploaded document or photo.\n"
+            "Rules:\n"
+            "- `title`: exact policy product name from the document header (e.g. 'Star Health — Senior Citizens Red Carpet Policy'). Never invent generic names.\n"
+            "- `provider`: insurer/issuer name.\n"
+            "- `policy_number`: policy/ID number if printed.\n"
+            "- `expiry_date`: YYYY-MM-DD if printed.\n"
+            "- `nominee`: full nominee string if present (e.g. 'Rahul (Son, Age 32)'), or '' if missing.\n"
+            "- `coverage_inr`: sum insured / coverage integer in INR.\n"
+            "- `covered_conditions`: diseases, conditions, or procedures explicitly covered.\n"
+            + (f"\nExtracted text:\n{text_hint[:2500]}" if text_hint.strip() else "")
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=PolicyVaultExtraction,
+            media_bytes=file_bytes if file_bytes else None,
+            mime_type=mime_type if file_bytes else None,
+            temperature=0.0,
+        )
+
+    async def extract_consultation_scribe(
+        self,
+        transcript: str,
+        language: str = "auto",
+    ) -> Optional[ConsultationScribeExtraction]:
+        prompt = (
+            f"Extract structured medication & follow-up orders from this Indian clinic consultation ({language}):\n"
+            f"{transcript}\n"
+            "Return JSON with `stopped_drugs`, `updated_medications` (brand_name, generic_salt, dosage, schedule_code, slots), "
+            "`dosage_changes`, `follow_ups`, `mentioned_drugs`, `plain_summary`."
+        )
+        return await self.analyze_multimodal_pydantic(
+            prompt=prompt,
+            pydantic_model=ConsultationScribeExtraction,
             temperature=0.0,
         )
 
@@ -358,6 +465,8 @@ class GeminiService:
         if client is None or not image_bytes:
             return ""
 
+        norm_bytes, norm_mime = self._prepare_image_bytes(image_bytes, mime_type)
+
         def _call() -> str:
             from google.genai import types
 
@@ -365,17 +474,20 @@ class GeminiService:
                 model=settings.gemini_vision_model,
                 contents=[
                     "Transcribe all legible text, tables, and numbers from this document cleanly line-by-line. Return plain text only.",
-                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                    types.Part.from_bytes(data=norm_bytes, mime_type=norm_mime),
                 ],
                 config=types.GenerateContentConfig(temperature=0.0),
             )
-            return (getattr(resp, "text", None) or "").strip()
+            txt = (getattr(resp, "text", None) or "").strip()
+            if txt:
+                self.last_error = ""
+            return txt
 
         try:
             return await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
         except Exception as exc:
             self._trip_cooldown_if_unavailable(exc)
-            logger.warning("Gemini ocr_image_vision failed (%s): %s", type(exc).__name__, exc)
+            self._record_error("ocr_image_vision", exc)
             return ""
 
     async def analyze_medical_document(

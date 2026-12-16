@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, FileAudio, Loader2, Stethoscope, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileAudio, Loader2, Stethoscope, Upload } from "lucide-react";
 import { apiPostForm } from "@/lib/api";
+import { useKutumbStore } from "@/lib/store";
 import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 
 export function AudioScribePanel({ memberId }: { memberId: string }) {
+  const refreshAll = useKutumbStore((s) => s.refreshAll);
   const [transcript, setTranscript] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -19,6 +21,7 @@ export function AudioScribePanel({ memberId }: { memberId: string }) {
       fd.append("member_id", memberId);
       const res = await apiPostForm<any>("/api/scribe/consultation", fd);
       setResult(res);
+      await refreshAll();
     } finally {
       setBusy(false);
     }
@@ -76,9 +79,32 @@ export function AudioScribePanel({ memberId }: { memberId: string }) {
         </button>
       </div>
 
-      {result && (
+      {result && result.error && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950">
+          {result.error}
+        </div>
+      )}
+
+      {result && !result.error && (
         <div className="space-y-3 rounded-2xl border border-[#ECE7DF] bg-[#FAF8F5] p-4 text-xs">
           <div className="font-bold text-[#1F2937]">{result.summary}</div>
+          {((result.medications_updated || []).length > 0 || (result.medications_stopped || []).length > 0) && (
+            <div
+              data-testid="scribe-synced-meds-banner"
+              className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 font-semibold text-[#166534]"
+            >
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <span>Auto-synced with DoseGuard, Emergency ICE &amp; Elder Voice: </span>
+                {(result.medications_stopped || []).length > 0 && (
+                  <span>Stopped: {result.medications_stopped.join(", ")}. </span>
+                )}
+                {(result.medications_updated || []).length > 0 && (
+                  <span>Updated: {result.medications_updated.join(", ")}.</span>
+                )}
+              </div>
+            </div>
+          )}
           {(result.drug_conflicts || []).map((c: string, i: number) => (
             <div key={i} className="flex items-start gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 font-semibold text-[#991B1B]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

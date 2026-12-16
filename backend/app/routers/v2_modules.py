@@ -34,9 +34,17 @@ def _tenant_ctx(request: Request) -> tuple[str, dict[str, Any], bool]:
 
 
 def _resolve_member(prof: dict[str, Any], member_id: str, is_demo: bool) -> dict[str, Any]:
+    import re as _re
+
+    def _slug(val: str) -> str:
+        return _re.sub(r"[^a-z0-9]+", "_", (val or "").lower()).strip("_")
+
     members = prof.get("members") or []
+    target_slug = _slug(member_id)
     for m in members:
-        if str(m.get("id")) == member_id:
+        mid = str(m.get("id") or "")
+        mname_slug = _slug(str(m.get("name") or ""))
+        if mid == member_id or (target_slug and (target_slug == _slug(mid) or target_slug == mname_slug or mname_slug.startswith(target_slug))):
             return m
     if members:
         return members[0]
@@ -133,7 +141,13 @@ async def smart_universal_scan(
         return {"routed_to": "lab_report", "classification_reason": reason, "result": res}
 
     if cat == "hospital_bill":
-        res = await sarkari_haq_agent.audit_hospital_bill(pdf_bytes=raw, filename=filename)
+        conds = [c for m in (prof.get("members") or []) for c in (m.get("conditions") or [])]
+        res = await sarkari_haq_agent.audit_hospital_bill(
+            pdf_bytes=raw,
+            filename=filename,
+            family_id=fam_id,
+            member_conditions=conds or None,
+        )
         if not is_demo:
             iso = get_isolated_state(prof)
             iso["last_bill_audit"] = res
@@ -368,6 +382,7 @@ async def scribe_consultation(
         filename=audio.filename if audio and audio.filename else "consultation.webm",
         transcript_override=transcript,
         language=language,
+        is_demo=is_demo,
     )
 
 

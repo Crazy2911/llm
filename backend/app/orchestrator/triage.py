@@ -84,8 +84,13 @@ async def register_alert(
     action_url: Optional[str] = None,
     dispatch_sns: bool = False,
     metadata: Optional[dict[str, Any]] = None,
+    family_id: Optional[str] = None,
 ) -> AlertItem:
-    suppressed = severity == TriageLevel.AMBER and app_state.triage.focus_mode
+    is_non_demo = bool(family_id and family_id != "demo_kanuru_family")
+    suppressed = (severity == TriageLevel.AMBER and app_state.triage.focus_mode) if not is_non_demo else False
+    meta = dict(metadata or {})
+    if family_id:
+        meta["family_id"] = family_id
     alert = AlertItem(
         id=f"alrt_{uuid.uuid4().hex[:8]}",
         timestamp=datetime.now(timezone.utc).isoformat(),
@@ -95,37 +100,39 @@ async def register_alert(
         detail=detail,
         suppressed_in_focus=suppressed,
         action_url=action_url,
-        metadata=metadata or {},
+        metadata=meta,
     )
-    app_state.alerts.insert(0, alert)
+    if not is_non_demo:
+        app_state.alerts.insert(0, alert)
 
-    # Record Alert node on Knowledge Graph
-    app_state.kg.upsert_node(
-        alert.id,
-        "Alert",
-        title[:36],
-        severity=severity.value,
-        agent_name=agent_name,
-        detail=detail,
-    )
-    for nid in (node_ids or ["grandparent_savitri"]):
-        if app_state.kg.get_node(nid):
-            app_state.kg.add_edge(nid, alert.id, "TRIGGERED", severity=severity.value)
-    app_state.kg.save_local()
+        # Record Alert node on Knowledge Graph
+        app_state.kg.upsert_node(
+            alert.id,
+            "Alert",
+            title[:36],
+            severity=severity.value,
+            agent_name=agent_name,
+            detail=detail,
+        )
+        for nid in (node_ids or ["grandparent_savitri"]):
+            if app_state.kg.get_node(nid):
+                app_state.kg.add_edge(nid, alert.id, "TRIGGERED", severity=severity.value)
+        app_state.kg.save_local()
 
-    recompute_triage(
-        {
-            "agent": agent_name,
-            "key": title[:28],
-            "signal": title,
-            "risk": risk,
-            "weight": 1.0,
-            "severity": severity.value,
-        }
-    )
+        recompute_triage(
+            {
+                "agent": agent_name,
+                "key": title[:28],
+                "signal": title,
+                "risk": risk,
+                "weight": 1.0,
+                "severity": severity.value,
+            }
+        )
 
     # Persist to Supabase Postgres `alerts` table (automatic in-memory + local fallback when unconfigured)
-    await supabase_service.append_alert("demo_kanuru_family", alert.model_dump())
+    target_family_id = family_id or "demo_kanuru_family"
+    await supabase_service.append_alert(target_family_id, alert.model_dump())
     await providers.store.put_record("alerts", alert.id, alert.model_dump())
 
     if severity == TriageLevel.RED and dispatch_sns:
@@ -142,8 +149,9 @@ async def register_alert(
             detail=f"RED ALERT dispatched ({', '.join(res.get('channels', []))}): {title}",
             severity=Severity.RED,
             status="alert",
-            node_ids=[alert.id, "caregiver_rahul", "caregiver_ramesh"],
+            node_ids=([alert.id] if is_non_demo else [alert.id, "caregiver_rahul", "caregiver_ramesh"]),
             domino_id=domino_id,
+            family_id=family_id,
             metadata=res,
         )
 

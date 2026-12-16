@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { API_BASE } from "@/lib/api";
+import { getAuthToken } from "@/lib/auth";
 import { AgentEvent, useKutumbStore } from "@/lib/store";
 
 const REFRESH_THROTTLE_MS = 22_000; // Prevent excessive polling; keep SSE event-driven & calm
@@ -41,7 +42,9 @@ export function useEventStream() {
     const connect = () => {
       if (closed) return;
       openedAtMs = Date.now();
-      es = new EventSource(`${API_BASE}/api/events?replay=40`);
+      const tok = getAuthToken();
+      const tokenQuery = tok ? `&token=${encodeURIComponent(tok)}` : "";
+      es = new EventSource(`${API_BASE}/api/events?replay=40${tokenQuery}`);
 
       es.onopen = () => {
         openedAtMs = Date.now();

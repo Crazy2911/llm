@@ -51,8 +51,18 @@ export const INDIAN_STATES = [
   "Uttar Pradesh",
   "Rajasthan",
   "Punjab",
+  "Haryana",
   "Madhya Pradesh",
+  "Bihar",
   "Odisha",
+  "Assam",
+  "Jharkhand",
+  "Chhattisgarh",
+  "Uttarakhand",
+  "Himachal Pradesh",
+  "Goa",
+  "Jammu and Kashmir",
+  "Chandigarh",
 ];
 
 export const ALLERGEN_CHIPS = [
