@@ -196,11 +196,18 @@ class KavachScamAgent(BaseAgent):
                     tactics.append(ts)
             nlp_tool = frontier_tool or nlp_tool
 
-        # Risk Escalation Formula (Task 6): NEVER let natural human voice drag down high social_engineering_score!
+        # Risk Escalation Formula:
+        #   - Natural human voice never drags down high social_engineering_score.
+        #   - High acoustic spoof with benign words (<35% intent) raises AMBER caution instead of a false RED block.
         weighted_avg = 0.45 * spoof_prob + 0.55 * intent_score
         if not use_sample and intent_score < 15.0 and len(tactics) == 0 and spoof_prob < 35.0:
             # Benign live human greeting ("hi hello how are you") stays safely Green (<25%)
             combined = round(min(22.0, 0.25 * spoof_prob + 0.50 * intent_score), 1)
+        elif not use_sample and intent_score < 35.0 and spoof_prob >= 35.0:
+            # Synthetic/robotic or heavily compressed audio without scam demand -> AMBER caution, not RED block
+            combined = round(min(68.0, max(42.0, 0.55 * spoof_prob + 0.45 * intent_score)), 1)
+            if "Synthetic / Robotic Voice Pattern (No Scam Demand Yet)" not in tactics:
+                tactics.append("Synthetic / Robotic Voice Pattern (No Scam Demand Yet)")
         else:
             combined = round(
                 min(99.5, max(weighted_avg, intent_score * 0.95, spoof_prob * 0.95)),
