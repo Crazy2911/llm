@@ -342,8 +342,10 @@ async def vision_status():
 
 
 @router.post("/vision/event")
-async def vision_event(body: VisionEventRequest):
-    return await vision_guard_agent.handle_pose_event(body, auto_escalate_after_sec=10)
+async def vision_event(body: VisionEventRequest, request: Request):
+    prof = resolve_request_profile(request)
+    fam_id = str(prof["user_id"]) if (is_non_demo_session(prof) and prof is not None) else None
+    return await vision_guard_agent.handle_pose_event(body, auto_escalate_after_sec=10, family_id=fam_id)
 
 
 @router.post("/vision/welfare-response")
@@ -409,9 +411,11 @@ async def sarkari_schemes(
     age: Optional[int] = None,
     state: Optional[str] = None,
     role: Optional[str] = None,
+    show_all: bool = False,
 ):
     prof = resolve_request_profile(request)
     non_demo = is_non_demo_session(prof)
+    fam_id = str(prof["user_id"]) if (non_demo and prof is not None) else "demo_kanuru_family"
     members = prof.get("members", []) if (non_demo and prof is not None) else None
     schemes = await sarkari_haq_agent.match_schemes(
         query=q,
@@ -420,6 +424,8 @@ async def sarkari_schemes(
         test_age=age,
         test_state=state,
         test_role=role,
+        show_all=show_all,
+        family_id=fam_id if non_demo else None,
     )
     from rag.engine import rag_engine
 
@@ -429,11 +435,15 @@ async def sarkari_schemes(
     )
     rag_g = await rag_engine.query(
         scheme_q,
-        family_id=str(prof["user_id"]) if (non_demo and prof is not None) else "demo_kanuru_family",
+        family_id=fam_id,
         state=state,
         corpus_types=["welfare_scheme"],
     )
-    return {"schemes": schemes, "rag_grounding": rag_g.model_dump()}
+    return {
+        "schemes": schemes,
+        "ineligible_notes": list(sarkari_haq_agent.last_ineligible_notes),
+        "rag_grounding": rag_g.model_dump(),
+    }
 
 
 @router.post("/schemes/refresh-live")
@@ -710,6 +720,7 @@ async def family_graphrag_ask(body: GraphAskRequest, request: Request):
     fam_id = str(prof["user_id"]) if (non_demo and prof is not None) else "demo_kanuru_family"
 
     context_lines: list[str] = []
+    profile_doc_id: Optional[str] = None
     if non_demo and prof is not None:
         iso = get_isolated_state(prof)
         for m in prof.get("members") or []:
@@ -723,12 +734,13 @@ async def family_graphrag_ask(body: GraphAskRequest, request: Request):
             context_lines.append(f"Latest Prescription Audit: {iso['last_discharge_audit'].get('summary', '')}")
         if context_lines:
             # Index this family's profile card strictly under their isolated family_id (never visible to other tenants)
-            await ingest_document_zero_pii(
+            ing_prof = await ingest_document_zero_pii(
                 raw_text="\n".join(context_lines),
                 filename=f"{prof.get('family_name', 'Family')} Care Profile",
                 family_id=fam_id,
                 corpus_type="family_profile",
             )
+            profile_doc_id = ing_prof.get("doc_id")
 
     search_q = q
     low_q = q.lower()
@@ -742,7 +754,35 @@ async def family_graphrag_ask(body: GraphAskRequest, request: Request):
         search_q,
         family_id=fam_id,
         include_public=True,
+        doc_id=profile_doc_id,
         extra_context_facts=context_lines or None,
+    )
+    if non_demo and context_lines and rag_res.pipeline_trace.refused and any(
+        k in low_q for k in ("family", "member", "condition", "allergen", "medication", "caregiver", "profile")
+    ):
+        # Answer directly from verified isolated family profile facts if vector reranker fell below cutoff
+        summary_txt = "Based on your saved family profile: " + " | ".join(context_lines)
+        rag_res.pipeline_trace.refused = False
+        rag_res.answer_text = summary_txt
+        rag_res.answer_markdown = summary_txt
+        if rag_res.answer_sentences:
+            rag_res.answer_sentences = [
+                rag_res.answer_sentences[0].model_copy(
+                    update={"text": summary_txt, "citation_ids": [1] if rag_res.sources else [], "grounding": "high"}
+                )
+            ]
+
+    from app.events import event_bus
+    from app.schemas import Severity
+
+    await event_bus.publish(
+        agent_name="GraphRAG",
+        tool_used="GraphRAG ➔ FamilyHome (Qdrant + BM25 + FlashRank)",
+        detail=f"Answered family query '{q[:54]}' with {len(rag_res.sources)} grounded source(s).",
+        severity=Severity.GREEN if not rag_res.pipeline_trace.refused else Severity.INFO,
+        family_id=fam_id if non_demo else None,
+        target_agent="FamilyHome",
+        model_tier="rag:qdrant+bm25+flashrank",
     )
     dumped = rag_res.model_dump()
     return {

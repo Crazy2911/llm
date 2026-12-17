@@ -26,15 +26,33 @@ class VisionGuardAgent(BaseAgent):
         req: VisionEventRequest,
         auto_escalate_after_sec: int = 10,
         domino_id: Optional[str] = None,
+        family_id: Optional[str] = None,
     ) -> dict[str, Any]:
         app_state.last_vision_state["mode"] = req.mode
         app_state.last_vision_state["last_event"] = req.model_dump()
+
+        if req.event_type == "slouch_detected":
+            app_state.last_vision_state["status"] = "slouch_advisory"
+            await self.emit(
+                tool_used="VisionGuard ➔ CareOps Posture Advisory",
+                detail=(
+                    f"SLOUCHING DETECTED (NOT a fall) — Torso lean {req.torso_angle_deg:.0f}° "
+                    f"held {req.stillness_sec:.1f}s. Logged calm Amber posture check; Fall SOS not triggered."
+                ),
+                severity=Severity.AMBER,
+                status="completed",
+                node_ids=["grandparent_savitri"],
+                domino_id=domino_id,
+                family_id=family_id,
+                target_agent="CareOps",
+            )
+            return app_state.last_vision_state
 
         if req.mode == "posture":
             app_state.last_vision_state["rep_count"] = req.rep_count
             app_state.last_vision_state["status"] = "posture_active"
             await self.emit(
-                tool_used="MediaPipe Pose Landmarker (33-pt WASM)",
+                tool_used="VisionGuard ➔ AaravTablet Pose Coach",
                 detail=(
                     f"KidsFit / Rehab Posture: Rep #{req.rep_count} | "
                     f"Feedback: {req.posture_feedback or 'Good spine alignment!'}"
@@ -42,6 +60,8 @@ class VisionGuardAgent(BaseAgent):
                 severity=Severity.GREEN,
                 node_ids=["child_aarav", "grandparent_savitri"],
                 domino_id=domino_id,
+                family_id=family_id,
+                target_agent="AaravTablet",
             )
             return app_state.last_vision_state
 
@@ -51,9 +71,9 @@ class VisionGuardAgent(BaseAgent):
             app_state.last_vision_state["welfare_id"] = welfare_id
 
             await self.emit(
-                tool_used="MediaPipe Pose Landmarker (33-pt WASM)",
+                tool_used="VisionGuard ➔ EmergencyICE & KathaPulse",
                 detail=(
-                    f"POSSIBLE FALL DETECTED — Torso angle {req.torso_angle_deg:.0f}°, "
+                    f"CONFIRMED FALL DETECTED — Torso angle {req.torso_angle_deg:.0f}°, "
                     f"aspect ratio {req.bbox_aspect_ratio:.2f}, hip drop {req.hip_velocity:.2f} m/s, "
                     f"floor stillness {req.stillness_sec:.1f}s."
                 ),
@@ -61,6 +81,8 @@ class VisionGuardAgent(BaseAgent):
                 status="alert",
                 node_ids=["grandparent_savitri"],
                 domino_id=domino_id,
+                family_id=family_id,
+                target_agent="EmergencyICE",
             )
 
             # Trigger KathaPulse 10-second welfare voice check on Amma's Phone

@@ -138,7 +138,7 @@ class VayuDisasterAgent(BaseAgent):
             Severity.AMBER if personalized_risks else Severity.GREEN
         )
         await self.emit(
-            tool_used=f"{wx_tool} + {gdacs_tool}",
+            tool_used=f"VayuDisaster ➔ ElderVoice & CareOps ({wx_tool} + {gdacs_tool})",
             detail=(
                 f"{parent_wx['city']}: {parent_wx['temperature_c']}°C, PM2.5={parent_wx['pm2_5']}, "
                 f"AQI={parent_wx['us_aqi']} | {len(gdacs_events)} GDACS events | "
@@ -148,6 +148,7 @@ class VayuDisasterAgent(BaseAgent):
             severity=sev,
             node_ids=["env_vijayawada", "grandparent_savitri", "med_lasix"],
             domino_id=domino_id,
+            target_agent="ElderVoice",
         )
 
         if any(r["severity"] == "RED" for r in personalized_risks):

@@ -286,3 +286,150 @@ async def test_non_demo_isolation_ist_telugu_story_routing_and_events():
     hist = client.get("/api/events/history", headers=headers).json()["events"]
     assert any(e.get("family_id") == fam_id and e.get("target_agent") == "KutumbVault" for e in hist)
     assert all("Demo Kanuru leak test" not in e.get("detail", "") for e in hist)
+
+
+@pytest.mark.asyncio
+async def test_dose_idempotency_nominee_placeholders_story_theme_and_sarkari_all_states():
+    from app.providers.local.watercolor_themes import select_watercolor_theme
+
+    headers, prof = _create_kerala_male_family(with_child=True)
+    fam_id = prof["user_id"]
+
+    # 1. DoseGuard idempotency: repeated "taken" clicks NEVER decrement stock twice
+    med = sqlite_store.upsert_medication(
+        family_id=fam_id,
+        member_id="raghav_elder",
+        brand_name="Telma 40mg",
+        generic_salt="Telmisartan",
+        dosage="40mg",
+        schedule_code="1-0-0",
+        slots=["Morning"],
+        days_remaining=14,
+    )
+    r_t1 = client.post(
+        "/api/doses/log",
+        headers=headers,
+        json={
+            "medication_id": med["id"],
+            "member_id": "raghav_elder",
+            "med_name": "Telma 40mg",
+            "slot": "Morning",
+            "status": "taken",
+        },
+    )
+    assert r_t1.status_code == 200
+    assert r_t1.json()["logged"]["already_logged"] is False
+    stock_after_1 = sqlite_store.list_medications(fam_id, "raghav_elder")[0]["days_remaining"]
+    assert stock_after_1 == 13
+
+    # Duplicate "taken" click on same day -> no-op, stock remains 13
+    r_t2 = client.post(
+        "/api/doses/log",
+        headers=headers,
+        json={
+            "medication_id": med["id"],
+            "member_id": "raghav_elder",
+            "med_name": "Telma 40mg",
+            "slot": "Morning",
+            "status": "taken",
+        },
+    )
+    assert r_t2.status_code == 200
+    assert r_t2.json()["logged"]["already_logged"] is True
+    assert sqlite_store.list_medications(fam_id, "raghav_elder")[0]["days_remaining"] == 13
+
+    # Undo (taken -> skipped) restores +1 stock cleanly
+    r_undo = client.post(
+        "/api/doses/log",
+        headers=headers,
+        json={
+            "medication_id": med["id"],
+            "member_id": "raghav_elder",
+            "med_name": "Telma 40mg",
+            "slot": "Morning",
+            "status": "skipped",
+        },
+    )
+    assert r_undo.status_code == 200
+    assert sqlite_store.list_medications(fam_id, "raghav_elder")[0]["days_remaining"] == 14
+
+    # 2. PolicyVault placeholder nominee strings ("Not Registered", "To be updated") trigger Missing-Nominee alert
+    pv = await kutumbvault_agent.upload_vault_document(
+        raw_text=(
+            "HDFC Ergo Optima Restore Health Policy\n"
+            "Policy No: HE-2026-7711\n"
+            "Sum Insured: Rs. 5,00,000\n"
+            "Nominee: Not Registered (To be updated)\n"
+        ),
+        filename="policy_no_nominee.png",
+        category="Health Insurance",
+        family_id=fam_id,
+    )
+    assert pv["item"]["nominee"] == ""
+    vault_radar = client.get("/api/vault/expiries", headers=headers).json()
+    assert len(vault_radar["missing_nominee_alerts"]) == 1
+
+    # 3. KathaPulse theme matcher: "watercolor" boilerplate NEVER forces "river"
+    assert select_watercolor_theme("Brave Tiger in the Forest watercolor storybook illustration", 0) == "jungle"
+    assert select_watercolor_theme("Little Astronaut Rocket to Mars watercolor bedtime illustration", 0) == "space"
+    assert select_watercolor_theme("Diwali Lamps and Rangoli Festival watercolor illustration", 0) == "festival"
+
+    # 4. SarkariHaq all-state coverage + ineligible_notes + show_all
+    r_mh = client.get("/api/sarkari/schemes?age=50&state=Maharashtra&role=elder", headers=headers)
+    assert r_mh.status_code == 200
+    d_mh = r_mh.json()
+    assert any("Maharashtra" in s["title"] for s in d_mh["schemes"])
+    assert any("Shravanbal" in note for note in d_mh.get("ineligible_notes", []))
+
+    r_all = client.get("/api/sarkari/schemes?show_all=true", headers=headers)
+    assert r_all.status_code == 200
+    all_titles = " ".join(s["title"] for s in r_all.json()["schemes"])
+    for st_name in ("Kerala", "Maharashtra", "Tamil Nadu", "Gujarat", "Rajasthan", "Delhi"):
+        assert st_name in all_titles
+
+
+@pytest.mark.asyncio
+async def test_vision_slouch_vs_fall_and_universal_agent_communication_mesh():
+    from app.graph.seed import app_state
+
+    headers, prof = _create_kerala_male_family(with_child=True)
+    fam_id = prof["user_id"]
+
+    # Slouching must NOT trigger Fall SOS welfare_check_active
+    app_state.amma_phone.welfare_check_active = False
+    r_slouch = client.post(
+        "/api/vision/event",
+        headers=headers,
+        json={
+            "mode": "fall_watch",
+            "event_type": "slouch_detected",
+            "torso_angle_deg": 38.0,
+            "bbox_aspect_ratio": 0.72,
+            "stillness_sec": 2.1,
+        },
+    )
+    assert r_slouch.status_code == 200
+    assert r_slouch.json()["status"] == "slouch_advisory"
+    assert app_state.amma_phone.welfare_check_active is False
+
+    # Trigger StudyBuddy & EmergencyICE handoffs for the same isolated family
+    r_sb = client.post(
+        "/api/studybuddy/ask",
+        headers=headers,
+        json={"question": "How does evaporation work in the water cycle?"},
+    )
+    assert r_sb.status_code == 200
+
+    r_ice = client.post(
+        "/api/emergency/triage",
+        headers=headers,
+        json={"member_id": "raghav_elder", "incident_type": "elder_fall", "symptoms": "Minor knee scrape"},
+    )
+    assert r_ice.status_code == 200
+
+    hist = client.get("/api/events/history", headers=headers).json()["events"]
+    targets = {(e["agent_name"], e.get("target_agent")) for e in hist if e.get("family_id") == fam_id}
+    assert ("VisionGuard", "CareOps") in targets
+    assert ("StudyBuddy", "AaravTablet") in targets
+    assert ("EmergencyICE", "KutumbVault") in targets
+

@@ -433,22 +433,39 @@ class KutumbSQLiteStore:
         status: str,
         log_date: Optional[str] = None,
     ) -> dict[str, Any]:
-        today = log_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        ist = timezone(timedelta(hours=5, minutes=30))
+        today = log_date or datetime.now(ist).strftime("%Y-%m-%d")
         now_iso = datetime.now(timezone.utc).isoformat()
+        norm_status = (status or "taken").strip().lower()
         log_id = f"dl_{uuid.uuid5(uuid.NAMESPACE_DNS, f'{family_id}:{medication_id}:{slot}:{today}').hex[:12]}"
+        already_logged = False
         with _LOCK, self._connect() as conn:
-            conn.execute(
-                """INSERT INTO dose_logs
-                   (id, family_id, member_id, medication_id, med_name, slot, log_date, status, logged_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET status=excluded.status, logged_at=excluded.logged_at""",
-                (log_id, family_id, member_id, medication_id, med_name, slot, today, status, now_iso),
-            )
-            if status.lower() == "taken":
+            prev_row = conn.execute(
+                "SELECT status FROM dose_logs WHERE id = ?",
+                (log_id,),
+            ).fetchone()
+            prev_status = str(prev_row["status"]).lower() if prev_row else None
+
+            if prev_status == norm_status and norm_status == "taken":
+                already_logged = True
+            else:
                 conn.execute(
-                    "UPDATE medications SET days_remaining = MAX(0, days_remaining - 1) WHERE id = ? AND family_id = ?",
-                    (medication_id, family_id),
+                    """INSERT INTO dose_logs
+                       (id, family_id, member_id, medication_id, med_name, slot, log_date, status, logged_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(id) DO UPDATE SET status=excluded.status, logged_at=excluded.logged_at""",
+                    (log_id, family_id, member_id, medication_id, med_name, slot, today, norm_status, now_iso),
                 )
+                if prev_status != "taken" and norm_status == "taken":
+                    conn.execute(
+                        "UPDATE medications SET days_remaining = MAX(0, days_remaining - 1) WHERE id = ? AND family_id = ?",
+                        (medication_id, family_id),
+                    )
+                elif prev_status == "taken" and norm_status != "taken":
+                    conn.execute(
+                        "UPDATE medications SET days_remaining = days_remaining + 1 WHERE id = ? AND family_id = ?",
+                        (medication_id, family_id),
+                    )
         return {
             "id": log_id,
             "family_id": family_id,
@@ -457,12 +474,14 @@ class KutumbSQLiteStore:
             "med_name": med_name,
             "slot": slot,
             "log_date": today,
-            "status": status,
+            "status": norm_status,
+            "already_logged": already_logged,
             "logged_at": now_iso,
         }
 
     def list_dose_logs(self, family_id: str, log_date: Optional[str] = None) -> list[dict[str, Any]]:
-        today = log_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        ist = timezone(timedelta(hours=5, minutes=30))
+        today = log_date or datetime.now(ist).strftime("%Y-%m-%d")
         with _LOCK, self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM dose_logs WHERE family_id = ? AND log_date = ? ORDER BY logged_at DESC",

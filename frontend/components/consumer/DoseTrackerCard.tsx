@@ -138,19 +138,29 @@ export function DoseTrackerCard() {
                           <div className="mt-2 flex gap-1.5">
                             <button
                               type="button"
-                              disabled={busyId === key}
+                              disabled={busyId === key || it.status === "taken"}
                               onClick={() => markDose(it, "taken")}
-                              className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#2E7D5B] py-1 text-[10px] font-bold text-white hover:bg-[#24664A]"
+                              data-testid={`dose-taken-btn-${key}`}
+                              className={`flex flex-1 items-center justify-center gap-1 rounded-lg py-1 text-[10px] font-bold transition ${
+                                it.status === "taken"
+                                  ? "cursor-not-allowed border border-emerald-200 bg-emerald-50 text-[#166534]"
+                                  : "bg-[#2E7D5B] text-white hover:bg-[#24664A] disabled:opacity-60"
+                              }`}
                             >
-                              <Check className="h-3 w-3" /> Taken
+                              <Check className="h-3 w-3" /> {it.status === "taken" ? "Taken Today" : "Taken"}
                             </button>
                             <button
                               type="button"
-                              disabled={busyId === key}
+                              disabled={busyId === key || it.status === "skipped"}
                               onClick={() => markDose(it, "skipped")}
-                              className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#DDD5C7] bg-white py-1 text-[10px] font-semibold text-[#6B7280] hover:bg-rose-50 hover:text-[#DC2626]"
+                              data-testid={`dose-skip-btn-${key}`}
+                              className={`flex flex-1 items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-semibold transition ${
+                                it.status === "skipped"
+                                  ? "cursor-not-allowed border-rose-200 bg-rose-50 text-[#991B1B]"
+                                  : "border-[#DDD5C7] bg-white text-[#6B7280] hover:bg-rose-50 hover:text-[#DC2626] disabled:opacity-60"
+                              }`}
                             >
-                              <X className="h-3 w-3" /> Skip
+                              <X className="h-3 w-3" /> {it.status === "skipped" ? "Skipped" : it.status === "taken" ? "Undo" : "Skip"}
                             </button>
                           </div>
                         </div>

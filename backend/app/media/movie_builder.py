@@ -42,13 +42,13 @@ def desired_scene_count(duration_sec: float) -> int:
 
 
 def _match_tier1_showcase_mp4(title: str, transcript: str) -> Optional[Path]:
-    """Tier 1: Check `backend/assets/story_themes/` for pre-rendered showcase .mp4 loops."""
+    """Tier 1: Check `backend/assets/story_themes/` for pre-rendered showcase .mp4 loops (whole-word match)."""
     if not STORY_THEMES_DIR.exists():
         return None
     hay = f"{title} {transcript}".lower()
     for fname, kws in SHOWCASE_MP4_THEMES:
         candidate = STORY_THEMES_DIR / fname
-        if candidate.exists() and candidate.stat().st_size > 4096 and any(k in hay for k in kws):
+        if candidate.exists() and candidate.stat().st_size > 4096 and any(re.search(rf"\b{re.escape(k)}\b", hay) for k in kws):
             return candidate
     return None
 

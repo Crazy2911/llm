@@ -445,14 +445,34 @@ export function SmartDropzoneCard() {
 
           {/* 5. Insurance / Legal Vault result */}
           {(output.routed_to === "policy_vault" || output.routed_to === "insurance_vault") && output.result?.item && (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
-              <div className="font-bold">
-                Saved to KutumbVault: {output.result.item.title} ({output.result.item.category})
+            <div className="space-y-2">
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-950">
+                <div className="font-bold">
+                  Saved to KutumbVault: {output.result.item.title} ({output.result.item.category})
+                </div>
+                <div className="mt-1 text-[11px]">
+                  Expiry: {output.result.item.expiry_date || "Not listed"} · Cover:{" "}
+                  {output.result.item.coverage_inr
+                    ? `₹${Number(output.result.item.coverage_inr).toLocaleString("en-IN")}`
+                    : "Check policy"}
+                </div>
               </div>
-              <div className="mt-1 text-[11px]">
-                Expiry: {output.result.item.expiry_date || "Not listed"} · Nominee:{" "}
-                {output.result.item.nominee || "Missing — Flagged in Renewal Radar"}
-              </div>
+              {!output.result.item.nominee ? (
+                <div
+                  data-testid="dropzone-missing-nominee-alert"
+                  className="flex items-start gap-2 rounded-xl border-2 border-[#DC2626] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-bold text-[#991B1B]"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
+                  <span>
+                    NOMINEE MISSING — Action Needed: No registered nominee was found on this document. Add a nominee
+                    with your insurer/bank and re-upload to clear this Red Alert.
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-[#166534]">
+                  ✓ Registered Nominee Verified: {output.result.item.nominee}
+                </div>
+              )}
             </div>
           )}
 

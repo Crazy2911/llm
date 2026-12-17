@@ -336,6 +336,111 @@ STATE_SCHEMES: list[dict[str, Any]] = [
         ],
     },
     {
+        "id": "scheme_mh_mjpjay_family",
+        "title": "Maharashtra Mahatma Jyotirao Phule Jan Arogya Yojana (MJPJAY Family Cover)",
+        "authority": "Government of Maharashtra",
+        "official_url": "https://www.jeevandayee.gov.in",
+        "target_group": "All",
+        "states": ["maharashtra", "mh"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "All Maharashtra domicile families (universal expanded cover)",
+        "benefit": "₹5,00,000/year cashless surgery & tertiary care across 1,000+ empanelled Maharashtra hospitals for all ages.",
+        "checklist": [
+            "Carry Aadhaar + Ration Card / Maharashtra domicile proof to any MJPJAY Arogyamitra desk.",
+        ],
+    },
+    {
+        "id": "scheme_tn_cmchis_family",
+        "title": "Tamil Nadu Chief Minister's Comprehensive Health Insurance (CMCHIS) & Illam Thedi Kalvi",
+        "authority": "Government of Tamil Nadu",
+        "official_url": "https://www.cmchistn.com",
+        "target_group": "All",
+        "states": ["tamil nadu", "tn"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Eligible Tamil Nadu Smart Card households",
+        "benefit": "₹5,00,000/year cashless hospitalization for the entire family + free school student learning support.",
+        "checklist": [
+            "Verify Smart Family Card & Aadhaar at Tamil Nadu e-Sevai or empanelled hospital kiosk.",
+        ],
+    },
+    {
+        "id": "scheme_ts_arogyasri_family",
+        "title": "Telangana Rajiv Aarogyasri ₹10 Lakh Family Health Cover",
+        "authority": "Government of Telangana",
+        "official_url": "https://aarogyasri.telangana.gov.in",
+        "target_group": "All",
+        "states": ["telangana", "ts", "tg"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Telangana White Ration Card / Food Security Card families",
+        "benefit": "₹10,00,000/year cashless inpatient & surgical care across Telangana network hospitals for every age group.",
+        "checklist": [
+            "Present Telangana Food Security Card & Aadhaar at hospital Aarogyamitra counter.",
+        ],
+    },
+    {
+        "id": "scheme_gj_pmjay_ma_family",
+        "title": "Gujarat PMJAY-MA Mukhyamantri Amrutum ₹10 Lakh Family Health Card",
+        "authority": "Government of Gujarat",
+        "official_url": "https://www.magujarat.com",
+        "target_group": "All",
+        "states": ["gujarat", "gj"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Eligible Gujarat resident families (income <= ₹4L/year)",
+        "benefit": "₹10,00,000/year cashless hospitalization & maternal/pediatric cover across Gujarat.",
+        "checklist": [
+            "Enroll for PMJAY-MA card at nearest Taluka/Civic Center with Aadhaar & income certificate.",
+        ],
+    },
+    {
+        "id": "scheme_rj_maa_family",
+        "title": "Rajasthan Mukhyamantri Ayushman Arogya (MAA) ₹25 Lakh Family Cover",
+        "authority": "Government of Rajasthan",
+        "official_url": "https://maa.rajasthan.gov.in",
+        "target_group": "All",
+        "states": ["rajasthan", "rj"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "All Jan Aadhaar linked Rajasthan households",
+        "benefit": "Up to ₹25,00,000/year cashless treatment & ₹10L accident cover for all family members.",
+        "checklist": [
+            "Register via e-Mitra or SSO Rajasthan with Jan Aadhaar card.",
+        ],
+    },
+    {
+        "id": "scheme_up_cm_jan_arogya",
+        "title": "Uttar Pradesh Mukhyamantri Jan Arogya Abhiyan & UP Scholarship",
+        "authority": "Government of Uttar Pradesh",
+        "official_url": "https://scholarship.up.gov.in",
+        "target_group": "All",
+        "states": ["uttar pradesh", "up"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Eligible UP domicile families & school students",
+        "benefit": "₹5,00,000/year family cashless hospital cover + pre/post-matric UP student scholarship DBT.",
+        "checklist": [
+            "Check family Ayushman status or apply for UP student scholarship at scholarship.up.gov.in.",
+        ],
+    },
+    {
+        "id": "scheme_dl_farishtey_laadli",
+        "title": "Delhi Free Diagnostic/Surgery Scheme & Delhi Ladli / Student Aid",
+        "authority": "Government of NCT of Delhi",
+        "official_url": "https://edistrict.delhigovt.nic.in",
+        "target_group": "All",
+        "states": ["delhi", "new delhi", "dl", "nct of delhi"],
+        "min_age": 0,
+        "max_age": 120,
+        "income_cap": "Delhi residents (3+ years domicile)",
+        "benefit": "Free MRI/CT/surgery referral at empanelled private hospitals + school scholarship grants for Delhi children.",
+        "checklist": [
+            "Apply via Delhi e-District portal or any Delhi Government Hospital referral desk.",
+        ],
+    },
+    {
         "id": "scheme_central_sukanya",
         "title": "Sukanya Samriddhi Yojana (Girl Child Education & Future Fund)",
         "authority": "Ministry of Finance, Government of India",
@@ -395,6 +500,7 @@ class SarkariHaqBillAuditAgent(BaseAgent):
     """Agent 7: Government Scheme Matcher (SarkariHaq) + Hospital Bill & Insurance Auditor (BillAudit)."""
 
     name = "SarkariHaq"
+    last_ineligible_notes: list[str] = []
 
     async def match_schemes(
         self,
@@ -405,9 +511,12 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         test_age: Optional[int] = None,
         test_state: Optional[str] = None,
         test_role: Optional[str] = None,
+        show_all: bool = False,
+        family_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         all_schemes = list(app_state.schemes) + STATE_SCHEMES
         matched: list[dict[str, Any]] = []
+        ineligible_notes: list[str] = []
         seen_ids: set[str] = set()
 
         # Build target profiles strictly from: (1) explicit tester query params, OR (2) logged-in user's members[], OR (3) demo family
@@ -449,20 +558,43 @@ class SarkariHaqBillAuditAgent(BaseAgent):
             min_age = int(s.get("min_age", 0))
             max_age = int(s.get("max_age", 120))
 
+            if show_all:
+                if s["id"] not in seen_ids:
+                    seen_ids.add(s["id"])
+                    clean_steps = [_clean_bullet(st) for st in (s.get("checklist") or []) if _clean_bullet(st)]
+                    st_lbl = ", ".join(st.title() for st in s_states[:3]) if s_states else "All India (Central)"
+                    matched.append(
+                        {
+                            **s,
+                            "checklist": clean_steps,
+                            "matched_member": f"{st_lbl} · {group} (Age {min_age}–{max_age})",
+                            "match_reason": f"Directory view — open to {st_lbl} ({group}, ages {min_age}–{max_age}).",
+                            "eligible": True,
+                            "relevance_score": 0.90 if s_states else 0.85,
+                        }
+                    )
+                continue
+
+            state_matched_any = False
+            best_ineligible_reason = ""
+
             for prof in profiles:
                 p_role = prof["role"]
                 p_age = prof["age"]
                 p_gender = str(prof.get("gender") or "").lower()
                 p_state = _normalize_state_name(prof["state"])
 
-                if req_gender and p_gender and req_gender != p_gender:
-                    continue
-
                 # State filter (national schemes have empty s_states -> match all states!)
                 if s_states and p_state and p_state != "all india":
                     if not any(st == p_state or st in p_state or p_state in st for st in s_states):
                         continue
                 elif s_states and (not p_state or p_state == "all india"):
+                    continue
+
+                state_matched_any = True
+
+                if req_gender and p_gender and req_gender != p_gender:
+                    best_ineligible_reason = f"{s['title']}: requires {req_gender.title()} beneficiary."
                     continue
 
                 eligible = False
@@ -483,6 +615,13 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                     if p_role in ("caregiver", "parent", "adult") or p_age >= min_age:
                         eligible = True
                         reason = f"Eligible supporting caregiver / senior savings rebate ({prof['state'] or 'National'})."
+                else:
+                    if p_age < min_age:
+                        best_ineligible_reason = f"{s['title']}: requires Age {min_age}+ (checked Age {p_age})."
+                    elif p_age > max_age:
+                        best_ineligible_reason = f"{s['title']}: for Age <= {max_age} (checked Age {p_age})."
+                    else:
+                        best_ineligible_reason = f"{s['title']}: targeted at {group} role (checked {p_role.title()})."
 
                 if eligible and s["id"] not in seen_ids:
                     seen_ids.add(s["id"])
@@ -493,10 +632,16 @@ class SarkariHaqBillAuditAgent(BaseAgent):
                             "checklist": clean_steps,
                             "matched_member": f"{prof['name']} (Age {p_age}{', ' + prof['state'] if prof['state'] else ''})",
                             "match_reason": reason,
+                            "eligible": True,
                             "relevance_score": 0.98 if s["id"] == "scheme_pmjay_70" else (0.93 if s_states else 0.86),
                         }
                     )
                     break
+
+            if state_matched_any and s["id"] not in seen_ids and best_ineligible_reason:
+                ineligible_notes.append(best_ineligible_reason)
+
+        self.last_ineligible_notes = ineligible_notes[:5]
 
         # Dense Vector GraphRAG + Cross-Encoder Rerank when running on demo or custom query
         rag_query = query or "Ayushman Bharat 70+ senior hospitalization pension scholarship"
@@ -521,11 +666,13 @@ class SarkariHaqBillAuditAgent(BaseAgent):
         matched.sort(key=lambda x: x["relevance_score"], reverse=True)
 
         await self.emit(
-            tool_used=f"SarkariHaq ({embed_tool})",
-            detail=f"Matched {len(matched)} eligible government schemes for active family profile.",
+            tool_used=f"SarkariHaq ➔ KutumbVault ({embed_tool})",
+            detail=f"Matched {len(matched)} eligible government schemes for active family profile ({len(self.last_ineligible_notes)} filtered by age/role).",
             severity=Severity.GREEN,
             node_ids=["scheme_pmjay_70"] if is_demo else [],
             domino_id=domino_id,
+            family_id=family_id,
+            target_agent="KutumbVault",
             model_tier="rag:vector+rerank",
         )
         return matched

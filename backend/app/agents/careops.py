@@ -405,13 +405,21 @@ class CareOpsKitchenAgent(BaseAgent):
         if not is_demo and isolated_state is not None and user_id:
             isolated_state["last_kitchen_plan"] = plan
             save_isolated_state(user_id, isolated_state)
+            await self.emit(
+                tool_used=f"CareOps ➔ DoseGuard & FamilyHome ({meal_tool})",
+                detail=f"Generated dual-generation meal '{plan.get('shared_base_meal')}' enforcing member allergens & conditions.",
+                severity=Severity.GREEN,
+                family_id=user_id,
+                target_agent="DoseGuard",
+            )
         else:
             await self.emit(
-                tool_used=meal_tool,
+                tool_used=f"CareOps ➔ DoseGuard & FamilyHome ({meal_tool})",
                 detail=f"Generated dual-generation meal '{plan.get('shared_base_meal')}' grounded in ICMR-NIN guidelines.",
                 severity=Severity.GREEN,
                 node_ids=["grandparent_savitri", "child_aarav", "cond_peanut_allergy", "cond_t2dm"],
                 domino_id=domino_id,
+                target_agent="DoseGuard",
             )
             app_state.last_kitchen_plan = plan
         return plan

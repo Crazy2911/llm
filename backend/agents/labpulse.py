@@ -279,6 +279,23 @@ class LabPulseAgent:
         )
         trends = await self.get_trends(family_id=family_id, member_id=member_id)
 
+        abnormal = [r for r in extracted_rows if str(r.get("status", "")).lower() in ("high", "low", "borderline")]
+        from app.events import event_bus
+        from app.schemas import Severity
+
+        await event_bus.publish(
+            agent_name="LabPulse",
+            tool_used="MaskVault ➔ LabPulse ➔ CareOps & PreDoctorBrief",
+            detail=(
+                f"Parsed {len(extracted_rows)} biomarker(s) from '{clean_title}' "
+                f"({len(abnormal)} abnormal flag(s)) -> Synced to CareOps Diet & Pre-Doctor Visit Brief."
+            ),
+            severity=Severity.AMBER if abnormal else Severity.GREEN,
+            family_id=family_id,
+            target_agent="CareOps",
+            model_tier="vision:labpulse",
+        )
+
         return {
             "doc_name": clean_title,
             "pii_scrubbed": ingested["pii_scrubbed"],

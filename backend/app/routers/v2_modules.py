@@ -313,6 +313,9 @@ async def doses_today(request: Request, member_id: Optional[str] = None):
 
 @router.post("/doses/log")
 async def doses_log(body: DoseLogRequest, request: Request):
+    from app.events import event_bus
+    from app.schemas import Severity
+
     fam_id, prof, is_demo = _tenant_ctx(request)
     mem_id = body.member_id or str((prof.get("members") or [{}])[0].get("id") or ("grandparent_savitri" if is_demo else "member_1"))
     entry = sqlite_store.log_dose(
@@ -323,11 +326,25 @@ async def doses_log(body: DoseLogRequest, request: Request):
         slot=body.slot,
         status=body.status,
     )
-    return {"logged": entry, "today": doses_scribe_agent.get_today_doses(family_id=fam_id)}
+    today = doses_scribe_agent.get_today_doses(family_id=fam_id)
+    if not entry.get("already_logged"):
+        await event_bus.publish(
+            agent_name="DoseGuard",
+            tool_used="DoseGuard ➔ ElderVoice & Briefing",
+            detail=f"Logged {body.med_name} ({body.slot}) as {body.status.upper()} — adherence {today['adherence_pct']}%.",
+            severity=Severity.GREEN if body.status == "taken" else Severity.AMBER,
+            family_id=fam_id,
+            target_agent="ElderVoice",
+            model_tier="sqlite:dose-guard",
+        )
+    return {"logged": entry, "today": today}
 
 
 @router.post("/doses/add")
 async def doses_add(body: AddMedicationRequest, request: Request):
+    from app.events import event_bus
+    from app.schemas import Severity
+
     fam_id, prof, is_demo = _tenant_ctx(request)
     mem_id = body.member_id or str((prof.get("members") or [{}])[0].get("id") or ("grandparent_savitri" if is_demo else "member_1"))
     med = sqlite_store.upsert_medication(
@@ -340,11 +357,23 @@ async def doses_add(body: AddMedicationRequest, request: Request):
         days_remaining=body.days_remaining,
         source="manual",
     )
+    await event_bus.publish(
+        agent_name="DoseGuard",
+        tool_used="DoseGuard ➔ ElderVoice & EmergencyICE",
+        detail=f"Added {body.brand_name} ({body.generic_salt}, {body.schedule_code}) to active family regimen.",
+        severity=Severity.GREEN,
+        family_id=fam_id,
+        target_agent="EmergencyICE",
+        model_tier="sqlite:dose-guard",
+    )
     return {"medication": med, "today": doses_scribe_agent.get_today_doses(family_id=fam_id)}
 
 
 @router.post("/doses/refill")
 async def doses_refill(body: RefillRequest, request: Request):
+    from app.events import event_bus
+    from app.schemas import Severity
+
     fam_id, _, _ = _tenant_ctx(request)
     meds = sqlite_store.list_medications(fam_id)
     target = next((m for m in meds if m["id"] == body.medication_id), None)
@@ -360,6 +389,15 @@ async def doses_refill(body: RefillRequest, request: Request):
         slots=target["slots"],
         days_remaining=int(target["days_remaining"]) + int(body.add_days),
         source=target["source"],
+    )
+    await event_bus.publish(
+        agent_name="DoseGuard",
+        tool_used="DoseGuard ➔ CareOps Refill Sync",
+        detail=f"Refilled {target['brand_name']} (+{body.add_days}d -> {updated['days_remaining']}d stock).",
+        severity=Severity.GREEN,
+        family_id=fam_id,
+        target_agent="CareOps",
+        model_tier="sqlite:dose-guard",
     )
     return {"medication": updated, "today": doses_scribe_agent.get_today_doses(family_id=fam_id)}
 

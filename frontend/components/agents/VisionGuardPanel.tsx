@@ -37,6 +37,9 @@ export default function VisionGuardPanel() {
   const uploadRafRef = useRef<number | null>(null);
   const uploadUrlRef = useRef<string | null>(null);
   const uploadFallTriggeredRef = useRef<boolean>(false);
+  const uploadSlouchTriggeredRef = useRef<boolean>(false);
+  const monotonicTsBaseRef = useRef<number>(0);
+  const lastSentTsRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
   const landmarkerRef = useRef<any>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -47,6 +50,8 @@ export default function VisionGuardPanel() {
     isDemo ? "twin" : "webcam"
   );
   const [uploadVideoUrl, setUploadVideoUrl] = useState<string | null>(null);
+  const [uploadPostureState, setUploadPostureState] = useState<"normal" | "slouching" | "fall">("normal");
+  const [slouchBanner, setSlouchBanner] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState(
     "Select a local .mp4 or .webm clip to run frame-by-frame in-browser MediaPipe Pose fall detection."
   );
@@ -178,13 +183,19 @@ export default function VisionGuardPanel() {
     const url = URL.createObjectURL(file);
     uploadUrlRef.current = url;
     uploadFallTriggeredRef.current = false;
+    uploadSlouchTriggeredRef.current = false;
+    // Advance monotonic base so MediaPipe VIDEO mode never receives a backward timestamp on re-upload/replay
+    monotonicTsBaseRef.current = lastSentTsRef.current + 100;
     fallDetectorRef.current.reset();
+    setVisionState(null);
+    setSlouchBanner(null);
+    setUploadPostureState("normal");
     setUploadVideoUrl(url);
     setUploadStatus(`Loading MediaPipe PoseLandmarker for "${file.name}"...`);
 
     try {
       const lm = await ensureLandmarker();
-      setUploadStatus(`Analyzing "${file.name}" frame-by-frame with MediaPipe Pose (33-pt WASM)...`);
+      setUploadStatus(`Analyzing "${file.name}" in real time (Normal vs. Slouching vs. Fall)...`);
 
       const startLoop = () => {
         const vid = uploadVideoRef.current;
@@ -195,17 +206,31 @@ export default function VisionGuardPanel() {
         const tick = () => {
           if (!vid || vid.paused || vid.ended) return;
           if (vid.readyState >= 2 && vid.currentTime !== lastVideoTime) {
+            // If user rewound / replayed video, advance monotonic base and reset detector cleanly
+            if (lastVideoTime >= 0 && vid.currentTime < lastVideoTime) {
+              monotonicTsBaseRef.current = lastSentTsRef.current + 100;
+              uploadFallTriggeredRef.current = false;
+              uploadSlouchTriggeredRef.current = false;
+              fallDetectorRef.current.reset();
+              setSlouchBanner(null);
+              setUploadPostureState("normal");
+            }
             lastVideoTime = vid.currentTime;
             canvas.width = vid.videoWidth || 640;
             canvas.height = vid.videoHeight || 360;
             const ctx = canvas.getContext("2d");
             if (ctx) {
               ctx.clearRect(0, 0, canvas.width, canvas.height);
-              const tsMs = Math.max(1, Math.round(vid.currentTime * 1000));
+              const rawMs = Math.max(1, Math.round(vid.currentTime * 1000));
+              const tsMs = Math.max(lastSentTsRef.current + 1, monotonicTsBaseRef.current + rawMs);
+              lastSentTsRef.current = tsMs;
               const res = lm.detectForVideo(vid, tsMs);
               const pose = res?.landmarks?.[0];
               if (pose && pose.length >= 28) {
-                ctx.strokeStyle = "#22d3ee";
+                const fm = fallDetectorRef.current.evaluate(pose, rawMs, canvas.width, canvas.height);
+                setUploadPostureState(fm.postureState);
+                ctx.strokeStyle =
+                  fm.postureState === "fall" ? "#ef4444" : fm.postureState === "slouching" ? "#f59e0b" : "#22d3ee";
                 ctx.lineWidth = 3;
                 for (const [a, b] of POSE_CONNECTIONS) {
                   const pa = pose[a];
@@ -220,25 +245,48 @@ export default function VisionGuardPanel() {
                 for (const pt of pose) {
                   ctx.beginPath();
                   ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 4, 0, Math.PI * 2);
-                  ctx.fillStyle = "#f59e0b";
+                  ctx.fillStyle = fm.postureState === "fall" ? "#ef4444" : "#f59e0b";
                   ctx.fill();
                 }
 
-                const fm = fallDetectorRef.current.evaluate(pose, tsMs);
                 setTelemetry((prev) => ({
                   ...prev,
                   torsoAngle: fm.torsoAngleDeg,
                   aspectRatio: fm.bboxAspectRatio,
                   hipVelocity: fm.hipVelocity,
                   stillness: fm.stillnessSec,
+                  feedback: fm.statusReason,
                 }));
 
-                // Trigger real 10-second Fall Check-In alert on fall posture or sudden hip-drop
-                const suddenFall = fm.fallDetected || (fm.torsoAngleDeg >= 55 && fm.bboxAspectRatio >= 1.15);
-                if (suddenFall && !uploadFallTriggeredRef.current) {
+                // Separate State 1: SLOUCHING (Amber posture advisory — NEVER fires Fall SOS!)
+                if (fm.slouchDetected && !uploadSlouchTriggeredRef.current && !uploadFallTriggeredRef.current) {
+                  uploadSlouchTriggeredRef.current = true;
+                  const sMsg = `SLOUCHING DETECTED at ${vid.currentTime.toFixed(1)}s (Torso ${fm.torsoAngleDeg}°, held ${fm.slouchSec}s) — Posture advisory only, NOT a fall.`;
+                  setSlouchBanner(sMsg);
+                  setUploadStatus(sMsg);
+                  apiPost<any>("/api/vision/event", {
+                    mode: "fall_watch",
+                    event_type: "slouch_detected",
+                    torso_angle_deg: fm.torsoAngleDeg,
+                    bbox_aspect_ratio: fm.bboxAspectRatio,
+                    hip_velocity: fm.hipVelocity,
+                    stillness_sec: fm.slouchSec,
+                    posture_feedback: sMsg,
+                    simulated: false,
+                  })
+                    .then((evRes) => {
+                      setVisionState(evRes);
+                      refreshAll();
+                    })
+                    .catch(() => {});
+                }
+
+                // Separate State 2: CONFIRMED FALL (strict horizontal collapse + >= 1.5s stillness — NO 1-frame shortcut!)
+                if (fm.fallDetected && !uploadFallTriggeredRef.current) {
                   uploadFallTriggeredRef.current = true;
+                  setSlouchBanner(null);
                   setUploadStatus(
-                    `POSSIBLE FALL DETECTED in "${file.name}" (Torso ${fm.torsoAngleDeg}°, Aspect ${fm.bboxAspectRatio}) — 10s Fall Check-In Active!`
+                    `CONFIRMED FALL at ${vid.currentTime.toFixed(1)}s in "${file.name}" (Torso ${fm.torsoAngleDeg}°, Aspect ${fm.bboxAspectRatio}, Still ${fm.stillnessSec}s) — 10s Fall Check-In Active!`
                   );
                   speakBrowserText(
                     "Possible fall detected. Are you okay? Say yes or tap I am fine within 10 seconds.",
@@ -250,7 +298,7 @@ export default function VisionGuardPanel() {
                     torso_angle_deg: fm.torsoAngleDeg,
                     bbox_aspect_ratio: fm.bboxAspectRatio,
                     hip_velocity: fm.hipVelocity,
-                    stillness_sec: Math.max(fm.stillnessSec, 2.0),
+                    stillness_sec: Math.max(fm.stillnessSec, 1.5),
                     simulated: false,
                   })
                     .then((evRes) => {
@@ -361,16 +409,38 @@ export default function VisionGuardPanel() {
           }
 
           if (modeRef.current === "fall_watch") {
-            const fm = fallDetectorRef.current.evaluate(pose, nowMs);
+            const fm = fallDetectorRef.current.evaluate(pose, nowMs, canvas.width, canvas.height);
             setTelemetry((prev) => ({
               ...prev,
               torsoAngle: fm.torsoAngleDeg,
               aspectRatio: fm.bboxAspectRatio,
               hipVelocity: fm.hipVelocity,
               stillness: fm.stillnessSec,
+              feedback: fm.statusReason,
             }));
+            if (fm.slouchDetected) {
+              const sMsg = `SLOUCHING DETECTED (Torso ${fm.torsoAngleDeg}°, held ${fm.slouchSec}s) — Posture advisory only, NOT a fall.`;
+              setSlouchBanner(sMsg);
+              setStatusMsg(sMsg);
+              apiPost<any>("/api/vision/event", {
+                mode: "fall_watch",
+                event_type: "slouch_detected",
+                torso_angle_deg: fm.torsoAngleDeg,
+                bbox_aspect_ratio: fm.bboxAspectRatio,
+                hip_velocity: fm.hipVelocity,
+                stillness_sec: fm.slouchSec,
+                posture_feedback: sMsg,
+                simulated: false,
+              })
+                .then((res) => {
+                  setVisionState(res);
+                  refreshAll();
+                })
+                .catch(() => {});
+            }
             if (fm.fallDetected) {
-              setStatusMsg("POSSIBLE FALL DETECTED! Initiating KathaPulse 10s voice check...");
+              setSlouchBanner(null);
+              setStatusMsg("CONFIRMED FALL DETECTED! Initiating KathaPulse 10s voice check...");
               speakBrowserText(
                 `${elderCallName}, are you okay? Say yes or I will alert ${emergencyName} in 10 seconds.`,
                 "en-IN"
@@ -625,6 +695,22 @@ export default function VisionGuardPanel() {
                   ref={uploadCanvasRef}
                   className="pointer-events-none absolute inset-0 h-full w-full object-contain"
                 />
+                <div
+                  data-testid="video-live-posture-pill"
+                  className={`pointer-events-none absolute left-3 top-3 rounded-full border px-3 py-1 text-[11px] font-extrabold shadow-md ${
+                    uploadPostureState === "fall"
+                      ? "border-rose-400 bg-rose-600/95 text-white"
+                      : uploadPostureState === "slouching"
+                      ? "border-amber-300 bg-amber-500/95 text-slate-950"
+                      : "border-emerald-300 bg-emerald-600/90 text-white"
+                  }`}
+                >
+                  {uploadPostureState === "fall"
+                    ? "🔴 FALL CONFIRMED"
+                    : uploadPostureState === "slouching"
+                    ? "🟡 SLOUCHING (POSTURE ADVISORY)"
+                    : "🟢 NORMAL POSTURE"}
+                </div>
               </div>
             ) : (
               <div className="flex h-[240px] flex-col items-center justify-center p-6 text-center text-slate-400">
@@ -779,6 +865,25 @@ export default function VisionGuardPanel() {
           </div>
         </div>
       </div>
+        </div>
+      )}
+
+      {slouchBanner && visionState?.status !== "welfare_check_pending" && (
+        <div
+          data-testid="slouch-advisory-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-950/40 p-3 text-xs text-amber-100"
+        >
+          <div>
+            <div className="font-bold text-amber-300">Posture Advisory — Slouching Detected (No Fall SOS Triggered)</div>
+            <div className="text-[11px] text-amber-100/90">{slouchBanner}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSlouchBanner(null)}
+            className="rounded-lg border border-amber-400/50 px-3 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900/50"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

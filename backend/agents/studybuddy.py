@@ -82,6 +82,21 @@ class StudyBuddyAgent:
                     update={"text": refusal_msg, "citation_ids": [], "grounding": "refused"}
                 )
             ]
+        from app.events import event_bus
+        from app.schemas import Severity
+
+        await event_bus.publish(
+            agent_name="StudyBuddy",
+            tool_used="StudyBuddy ➔ AaravTablet (NCERT RAG)",
+            detail=(
+                f"Answered homework query '{question[:48]}' "
+                f"({'Refused off-syllabus' if rag_res.pipeline_trace.refused else f'{len(rag_res.sources)} textbook source(s)'})."
+            ),
+            severity=Severity.INFO if rag_res.pipeline_trace.refused else Severity.GREEN,
+            family_id=family_id,
+            target_agent="AaravTablet",
+            model_tier="rag:ncert",
+        )
         return rag_res.model_dump()
 
     async def generate_quiz(

@@ -230,9 +230,24 @@ class SmritiGuardAgent:
                 spoken = "You are safe at home with your loved ones. Everything is taken care of, and your family is always a tap away."
 
         # Synthesize warm spoken audio via Edge-TTS / optional Sarvam
+        from app.events import event_bus
         from app.routers.voice import _maybe_polly_tts
+        from app.schemas import Severity
 
         audio_url = await _maybe_polly_tts(spoken, language)
+
+        await event_bus.publish(
+            agent_name="SmritiGuard",
+            tool_used="SmritiGuard ➔ CareOps & KathaPulse",
+            detail=(
+                f"Answered memory anchor '{topic}' (repeat #{prior_same_topic + 1}, "
+                f"sundowning={is_sundowning}) -> Synced caregiver de-escalation log to CareOps."
+            ),
+            severity=Severity.AMBER if (is_sundowning or prior_same_topic >= 1) else Severity.GREEN,
+            family_id=family_id,
+            target_agent="CareOps",
+            model_tier="rag:smritiguard",
+        )
 
         return {
             "question": question,

@@ -432,8 +432,8 @@ class KathaPulseAgent(BaseAgent):
                 if cf_img:
                     return cf_img, "png", "Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)"
 
-            # 2. Crisp bundled 1024x576 storybook artwork fallback
-            data, ext = await providers.image_gen.generate_panel(resolved_title, cap, sp, idx + 1)
+            # 2. Crisp bundled 1024x576 storybook artwork fallback (match strictly on real story text, never 'watercolor' boilerplate)
+            data, ext = await providers.image_gen.generate_panel(resolved_title, cap, transcript or cap, idx + 1)
             return data, ext, "Bundled 1024x576 Storybook Themes"
 
         gen_results = await asyncio.gather(
@@ -477,21 +477,23 @@ class KathaPulseAgent(BaseAgent):
         if has_real_voice:
             dur_lbl = f"{float(audio_duration_sec or metrics.total_duration_sec):.1f}s"
             await self.emit(
-                tool_used=f"KathaPulse Real-Voice Sync ({img_tool_used})",
+                tool_used=f"KathaPulse ➔ SmritiGuard ➔ AaravCinema ({img_tool_used})",
                 detail=f"Saved Amma's voice memory ({dur_lbl}) -> Synced to Aarav's Storybook '{resolved_title}'.",
                 severity=Severity.GREEN,
                 node_ids=["grandparent_savitri", "child_aarav", story_node_id],
                 domino_id=domino_id,
+                target_agent="AaravCinema",
                 model_tier="real-voice-audio",
                 metadata={"recorded_audio_url": recorded_audio_url, "duration_sec": audio_duration_sec},
             )
         else:
             await self.emit(
-                tool_used=img_tool_used,
-                detail=f"Published {len(panels)}-panel illustrated bedtime storybook '{resolved_title}' to Aarav's Storybook Cinema.",
+                tool_used=f"KathaPulse ➔ AaravCinema ({img_tool_used})",
+                detail=f"Published {len(panels)}-panel illustrated bedtime storybook '{resolved_title}' to Child Storybook Cinema.",
                 severity=Severity.GREEN,
                 node_ids=["child_aarav", story_node_id],
                 domino_id=domino_id,
+                target_agent="AaravCinema",
             )
 
         # 6. Escalate ONLY on real drift/contradiction -> Non-Diagnostic Neurologist Brief

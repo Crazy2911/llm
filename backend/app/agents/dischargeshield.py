@@ -615,6 +615,20 @@ class DischargeShieldAgent(BaseAgent):
             pii_scrubbed=len(redaction.entities_masked),
         )
 
+        await self.emit(
+            tool_used="MaskVault ➔ DischargeShield ➔ DoseGuard & CareOps",
+            detail=(
+                f"Audited '{filename}': {len(extracted)} med(s), {len(duplicate_salts)} duplicate salt(s), "
+                f"{len(interactions)} interaction(s) -> Synced to DoseGuard, ElderVoice & CareOps."
+            ),
+            severity=Severity.RED if duplicate_salts else (Severity.AMBER if interactions else Severity.GREEN),
+            node_ids=list(dict.fromkeys(flashed_nodes)),
+            domino_id=domino_id,
+            family_id=fam_id if (user_profile and user_profile.get("is_demo") is False) else None,
+            target_agent="DoseGuard",
+            model_tier="clinical:openfda+rag",
+        )
+
         result = DischargeAuditResult(
             redaction=redaction,
             extracted_medications=extracted,

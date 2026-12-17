@@ -258,6 +258,19 @@ class KavachScamAgent(BaseAgent):
             corpus_types=["cybercrime_advisory"],
         )
 
+        await self.emit(
+            tool_used="KavachScam ➔ AmmaKiosk & TriageEngine",
+            detail=(
+                f"Scam risk {combined:.0f}% (spoof {spoof_prob:.0f}%, intent {intent_score:.0f}%) — "
+                + ("LOCKED Elder Screen with SCAM SHIELD & dispatched parent alert." if is_blocked else "Call verified safe.")
+            ),
+            severity=Severity.RED if is_blocked else Severity.GREEN,
+            node_ids=["grandparent_savitri", "caregiver_rahul"],
+            domino_id=domino_id,
+            target_agent="AmmaKiosk",
+            model_tier="dsp:scipy+whisper",
+        )
+
         res = ScamAnalysisResult(
             synthetic_voice_probability=spoof_prob,
             social_engineering_score=intent_score,

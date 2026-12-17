@@ -10,6 +10,8 @@ import { GroundedAnswer } from "@/components/rag/GroundedAnswer";
 export function SarkariPanel() {
   const refreshAll = useKutumbStore((s) => s.refreshAll);
   const [schemes, setSchemes] = useState<any[]>([]);
+  const [ineligibleNotes, setIneligibleNotes] = useState<string[]>([]);
+  const [showAllStates, setShowAllStates] = useState<boolean>(false);
   const [schemeRag, setSchemeRag] = useState<any>(null);
   const [billAudit, setBillAudit] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -19,9 +21,10 @@ export function SarkariPanel() {
   const [testRole, setTestRole] = useState<string>("elder");
 
   useEffect(() => {
-    apiGet<{ schemes: any[]; rag_grounding?: any }>("/api/sarkari/schemes")
+    apiGet<{ schemes: any[]; ineligible_notes?: string[]; rag_grounding?: any }>("/api/sarkari/schemes")
       .then((res) => {
         setSchemes(res.schemes || []);
+        setIneligibleNotes(res.ineligible_notes || []);
         if (res.rag_grounding) setSchemeRag(res.rag_grounding);
       })
       .catch(() => {});
@@ -32,21 +35,33 @@ export function SarkariPanel() {
       .catch(() => {});
   }, []);
 
-  const checkAnyAgeEligibility = async () => {
+  const runEligibilityFetch = async (ageVal: string, stateVal: string, roleVal: string, browseAll: boolean = false) => {
     setBusy(true);
     try {
       const qs = new URLSearchParams();
-      if (testAge.trim()) qs.set("age", testAge.trim());
-      if (testState) qs.set("state", testState);
-      if (testRole) qs.set("role", testRole);
-      const res = await apiGet<{ schemes: any[] }>(`/api/sarkari/schemes?${qs.toString()}`);
+      if (browseAll) {
+        qs.set("show_all", "true");
+      } else {
+        if (ageVal.trim()) qs.set("age", ageVal.trim());
+        if (stateVal) qs.set("state", stateVal);
+        if (roleVal) qs.set("role", roleVal);
+      }
+      const res = await apiGet<{ schemes: any[]; ineligible_notes?: string[] }>(`/api/sarkari/schemes?${qs.toString()}`);
       setSchemes(res.schemes || []);
+      setIneligibleNotes(res.ineligible_notes || []);
+      setShowAllStates(browseAll);
       setLiveRefreshNote(
-        `Matched ${(res.schemes || []).length} eligible scheme(s) for Age ${testAge} · ${testRole} · ${testState}.`
+        browseAll
+          ? `Showing all ${(res.schemes || []).length} Central & State schemes across India.`
+          : `Matched ${(res.schemes || []).length} eligible scheme(s) for Age ${ageVal} · ${roleVal} · ${stateVal}.`
       );
     } finally {
       setBusy(false);
     }
+  };
+
+  const checkAnyAgeEligibility = async () => {
+    await runEligibilityFetch(testAge, testState, testRole, false);
   };
 
   const auditSampleBill = async () => {
@@ -129,7 +144,11 @@ export function SarkariPanel() {
           />
           <select
             value={testState}
-            onChange={(e) => setTestState(e.target.value)}
+            onChange={(e) => {
+              const nextSt = e.target.value;
+              setTestState(nextSt);
+              runEligibilityFetch(testAge, nextSt, testRole, false);
+            }}
             className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:border-teal-400"
           >
             <option value="All India">All India</option>
@@ -141,7 +160,11 @@ export function SarkariPanel() {
           </select>
           <select
             value={testRole}
-            onChange={(e) => setTestRole(e.target.value)}
+            onChange={(e) => {
+              const nextRole = e.target.value;
+              setTestRole(nextRole);
+              runEligibilityFetch(testAge, testState, nextRole, false);
+            }}
             className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white outline-none focus:border-teal-400"
           >
             <option value="elder">Elder / Senior</option>
@@ -158,12 +181,34 @@ export function SarkariPanel() {
             <Search className="h-3.5 w-3.5" />
             Check Eligibility
           </button>
+          <button
+            type="button"
+            onClick={() => runEligibilityFetch(testAge, testState, testRole, !showAllStates)}
+            disabled={busy}
+            data-testid="sarkari-browse-all-btn"
+            className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+              showAllStates
+                ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-teal-400"
+            }`}
+          >
+            {showAllStates ? "Showing All India" : "Browse All States"}
+          </button>
         </div>
 
         {liveRefreshNote && (
           <p className="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-1.5 text-[11px] text-emerald-200">
             {liveRefreshNote}
           </p>
+        )}
+        {ineligibleNotes.length > 0 && !showAllStates && (
+          <div
+            data-testid="sarkari-ineligible-notes"
+            className="mb-3 rounded-lg border border-amber-500/30 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200"
+          >
+            <strong className="text-amber-300">Filtered out by age/role eligibility in {testState}:</strong>{" "}
+            {ineligibleNotes.join(" · ")}
+          </div>
         )}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {schemes.map((s) => (

@@ -277,8 +277,47 @@ export function DeveloperXRay() {
               Live Internal Agent-to-Agent Communication ({displayHandoffs.length} Recent Handoffs)
             </div>
             <span className="text-[11px] text-slate-400">
-              Inter-agent tool calls, clinical/policy checks &amp; cross-module sync
+              All 12+ agents cross-communicate over EventBus, SQLite &amp; Knowledge Graph
             </span>
+          </div>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {[
+              ["DischargeShield", "DoseGuard"],
+              ["DoctorScribe", "DoseGuard"],
+              ["DoseGuard", "ElderVoice"],
+              ["LabPulse", "CareOps"],
+              ["BillAudit", "KutumbVault"],
+              ["KutumbVault", "BillAudit"],
+              ["SarkariHaq", "KutumbVault"],
+              ["CareOps", "DoseGuard"],
+              ["VisionGuard", "CareOps"],
+              ["KavachScam", "AmmaKiosk"],
+              ["KathaPulse", "AaravCinema"],
+              ["SmritiGuard", "CareOps"],
+              ["StudyBuddy", "AaravTablet"],
+              ["VayuDisaster", "ElderVoice"],
+              ["EmergencyICE", "KutumbVault"],
+            ].map(([src, dst]) => {
+              const active = events.some(
+                (e) =>
+                  (e.agent_name.toLowerCase().includes(src.toLowerCase()) &&
+                    ((e.target_agent || "").toLowerCase().includes(dst.toLowerCase()) ||
+                      e.tool_used.toLowerCase().includes(dst.toLowerCase()))) ||
+                  e.tool_used.toLowerCase().includes(`${src.toLowerCase()} ➔ ${dst.toLowerCase()}`)
+              );
+              return (
+                <span
+                  key={`${src}-${dst}`}
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold transition ${
+                    active
+                      ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-xs"
+                      : "border-slate-800 bg-slate-900/70 text-slate-400"
+                  }`}
+                >
+                  {src} ➔ {dst}
+                </span>
+              );
+            })}
           </div>
           {displayHandoffs.length === 0 ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">

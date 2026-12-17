@@ -83,8 +83,9 @@ export function KutumbVaultPanel() {
         "/api/vault/upload",
         fd
       );
+      const nomWarn = !res.item.nominee ? " — ⚠️ NOMINEE MISSING: Please register a nominee!" : "";
       setUploadMsg(
-        `Indexed "${res.item.title}" (${res.chunks_indexed} chunks, ${res.pii_scrubbed} PII fields scrubbed).`
+        `Indexed "${res.item.title}" (${res.chunks_indexed} chunks, ${res.pii_scrubbed} PII fields scrubbed)${nomWarn}`
       );
       await fetchRadar();
     } catch {
@@ -156,7 +157,13 @@ export function KutumbVaultPanel() {
       </div>
 
       {uploadMsg && (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-[#2E7D5B]">
+        <div
+          className={`rounded-2xl border px-3.5 py-2 text-xs font-bold ${
+            uploadMsg.includes("NOMINEE MISSING")
+              ? "border-[#DC2626] bg-[#FEF2F2] text-[#991B1B]"
+              : "border-emerald-200 bg-emerald-50 text-[#2E7D5B]"
+          }`}
+        >
           {uploadMsg}
         </div>
       )}
@@ -240,13 +247,24 @@ export function KutumbVaultPanel() {
       ) : (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {radar.items.map((it) => (
-            <div key={it.id} className="rounded-2xl border border-[#ECE7DF] bg-[#FAF8F5] p-3.5 text-xs">
+            <div
+              key={it.id}
+              className={`rounded-2xl border p-3.5 text-xs ${
+                !it.nominee ? "border-[#FCA5A5] bg-[#FEF2F2]/60" : "border-[#ECE7DF] bg-[#FAF8F5]"
+              }`}
+            >
               <div className="flex items-center justify-between gap-1">
                 <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-100">
                   {it.category}
                 </span>
-                {it.expiry_date && (
-                  <span className="text-[10px] font-semibold text-[#6B7280]">Exp: {it.expiry_date}</span>
+                {!it.nominee ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                    <AlertTriangle className="h-3 w-3" /> Add Nominee
+                  </span>
+                ) : (
+                  it.expiry_date && (
+                    <span className="text-[10px] font-semibold text-[#6B7280]">Exp: {it.expiry_date}</span>
+                  )
                 )}
               </div>
               <div className="mt-1.5 font-bold text-[#1F2937]">{it.title}</div>

@@ -112,6 +112,21 @@ class EmergencyICEAgent:
             family_id=family_id,
             corpus_types=["first_aid", "medical_drugs", "prescription"],
         )
+        from app.events import event_bus
+        from app.schemas import Severity
+
+        await event_bus.publish(
+            agent_name="EmergencyICE",
+            tool_used="EmergencyICE ➔ KutumbVault & DoseGuard",
+            detail=(
+                f"Ran Golden Hour First-Aid Triage ({incident_type}) cross-checking "
+                f"{len(meds)} active medication(s) & ICMR/Red Cross checklist."
+            ),
+            severity=Severity.AMBER,
+            family_id=family_id,
+            target_agent="KutumbVault",
+            model_tier="rag:first-aid",
+        )
         return {
             "incident_type": incident_type,
             "symptoms": symptoms,

@@ -33,6 +33,21 @@ def _extract_policy_header_title(unmasked_text: str, filename: str) -> str:
     return humanize_doc_title(filename)
 
 
+_MISSING_NOMINEE_RE = re.compile(
+    r"^(?:none|missing|nil|null|n/?a|na|blank|pending|empty|unassigned|unknown|[-–—._\s]+|"
+    r"not\s+(?:specified|registered|added|mentioned|listed|provided|available|applicable|assigned|updated|found|given).*|"
+    r"no\s+nominee.*|to\s+be\s+(?:updated|added|registered|specified).*|please\s+(?:update|add).*|action\s+needed.*)$",
+    re.I,
+)
+
+
+def _normalize_nominee_value(raw_val: str) -> str:
+    val = re.sub(r"\s+", " ", (raw_val or "")).strip(" ,.:;-–—")
+    if not val or len(val) < 2 or _MISSING_NOMINEE_RE.match(val):
+        return ""
+    return val[:80]
+
+
 def _extract_nominee_clean(unmasked_text: str) -> str:
     m = re.search(
         r"\bNominee(?:\s*Details|\s*Name)?\s*[:\-]\s*([^\n|;]+)",
@@ -41,10 +56,7 @@ def _extract_nominee_clean(unmasked_text: str) -> str:
     )
     if not m:
         return ""
-    val = re.sub(r"\s+", " ", m.group(1)).strip(" ,.-")
-    if not val or val.lower() in ("none", "missing", "nil", "n/a", "not specified", "blank", "pending"):
-        return ""
-    return val[:80]
+    return _normalize_nominee_value(m.group(1))
 
 
 def _extract_provider_clean(unmasked_text: str, title: str) -> str:
@@ -159,9 +171,9 @@ class KutumbVaultAgent:
             if (gem_title and "gemini generated" not in gem_title.lower() and not gem_title.lower().startswith("img"))
             else _extract_policy_header_title(combined_text, filename)
         )
-        nominee_val = (gem.nominee.strip() if gem and gem.nominee else "") or _extract_nominee_clean(combined_text)
-        if nominee_val.lower() in ("none", "missing", "nil", "n/a", "not specified"):
-            nominee_val = ""
+        nominee_val = _normalize_nominee_value(gem.nominee if gem and gem.nominee else "") or _extract_nominee_clean(
+            combined_text
+        )
 
         cov_inr = (
             int(gem.coverage_inr)

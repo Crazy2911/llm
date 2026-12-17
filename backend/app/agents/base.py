@@ -21,6 +21,8 @@ class BaseAgent:
         metadata: Optional[dict[str, Any]] = None,
         latency_ms: Optional[float] = None,
         model_tier: str = "deterministic",
+        family_id: Optional[str] = None,
+        target_agent: Optional[str] = None,
     ) -> None:
         await event_bus.publish(
             agent_name=self.name,
@@ -33,6 +35,8 @@ class BaseAgent:
             metadata=metadata,
             latency_ms=latency_ms,
             model_tier=model_tier,
+            family_id=family_id,
+            target_agent=target_agent,
         )
 
     @property

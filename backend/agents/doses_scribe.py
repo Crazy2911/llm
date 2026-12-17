@@ -111,7 +111,9 @@ class DoseAndScribeAgent:
     """Module 5: Dose Adherence, Refill Tracker & Doctor-Visit Audio Scribe (Synced across DoseGuard, ICE & Elder Kiosk)."""
 
     def get_today_doses(self, *, family_id: str, member_id: Optional[str] = None) -> dict[str, Any]:
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        from app.persona_utils import IST
+
+        today = datetime.now(IST).strftime("%Y-%m-%d")
         meds = sqlite_store.list_medications(family_id, member_id)
         logs = sqlite_store.list_dose_logs(family_id, today)
         log_map = {(l["medication_id"], l["slot"]): l["status"] for l in logs}
